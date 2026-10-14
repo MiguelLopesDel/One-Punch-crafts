@@ -10,6 +10,7 @@ import com.onepunchcrafts.api.effect.EffectSpec;
 import com.onepunchcrafts.content.ConsecutiveNormalPunches;
 import com.onepunchcrafts.content.SaitamaContent;
 import com.onepunchcrafts.content.BorosContent;
+import com.onepunchcrafts.content.GarouContent;
 import com.onepunchcrafts.api.presentation.VfxProfile;
 import com.onepunchcrafts.runtime.ability.AbilityBook;
 import com.onepunchcrafts.runtime.state.PowerState;
@@ -44,6 +45,60 @@ class PowerEngineTest {
                 .allMatch(page -> page.techniques().size() <= 8));
         assertTrue(sink.emissions.stream().anyMatch(emission -> emission.step().command()
                 instanceof Timeline.Command.Cue cue && cue.cueId().equals(BorosContent.ENERGY_PROJECTION)));
+    }
+
+    @Test
+    void garouRegistersACompactWheelAndKeepsHisCosmicFormOnTheSharedTimeline() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        RecordingSink sink = new RecordingSink();
+
+        assertTrue(engine.primaryAttack(state, context(state), sink));
+        assertEquals(List.of(GarouContent.JAB_STRIKE), sink.strikes);
+        Ability.Activation cosmic = engine.activate(state, GarouContent.COSMIC_FEAR_MODE, context(state), sink);
+
+        assertInstanceOf(Ability.Activation.Scheduled.class, cosmic);
+        assertTrue(sink.emissions.stream().anyMatch(emission -> emission.step().command()
+                instanceof Timeline.Command.ApplyEffect effect && effect.effectId().equals(GarouContent.EFFECT_COSMIC_ASCENSION)));
+        assertEquals(100, state.resources().current(GarouContent.ENERGY));
+        assertEquals(125_000, registries.strikes.require(GarouContent.FLOW_STRIKE).damage().amount());
+        assertEquals(7_500_000, registries.strikes.require(GarouContent.COSMIC_STRIKE).damage().amount());
+        assertTrue(registries.powerSets.require(GarouContent.POWER_SET).techniquePages().stream()
+                .allMatch(page -> page.techniques().size() <= 8));
+    }
+
+    @Test
+    void garouAscensionHandsTheFormOverTheSameWayWhenItEndsOrIsSkipped() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        EffectSpec ascension = registries.effects.require(GarouContent.EFFECT_COSMIC_ASCENSION);
+        List<EffectSpec.Operation> handover = List.of(new EffectSpec.Operation.RemoveTag(GarouContent.TAG_ASCENDING),
+                new EffectSpec.Operation.Cue(GarouContent.CUE_ASCENSION_END));
+
+        com.onepunchcrafts.runtime.state.EffectContainer natural = new com.onepunchcrafts.runtime.state.EffectContainer();
+        List<EffectSpec.Operation> naturalOps = new ArrayList<>();
+        natural.apply(ascension, 100, naturalOps::add);
+        assertEquals(List.of(new EffectSpec.Operation.AddTag(GarouContent.TAG_ASCENDING),
+                new EffectSpec.Operation.Cue(GarouContent.CUE_ASCENSION_START)), naturalOps);
+        naturalOps.clear();
+        natural.tick(100 + GarouContent.ASCENSION_TICKS - 1, naturalOps::add);
+        assertTrue(naturalOps.isEmpty());
+        natural.tick(100 + GarouContent.ASCENSION_TICKS, naturalOps::add);
+        assertEquals(handover, naturalOps);
+
+        com.onepunchcrafts.runtime.state.EffectContainer skipped = new com.onepunchcrafts.runtime.state.EffectContainer();
+        List<EffectSpec.Operation> skippedOps = new ArrayList<>();
+        skipped.apply(ascension, 100, op -> {});
+        assertTrue(skipped.remove(GarouContent.EFFECT_COSMIC_ASCENSION, skippedOps::add));
+        assertEquals(handover, skippedOps);
+        // A second activation mid-ascension cannot restart it.
+        skipped.apply(ascension, 100, op -> {});
+        assertTrue(!skipped.apply(ascension, 110, op -> {}));
     }
 
     @Test

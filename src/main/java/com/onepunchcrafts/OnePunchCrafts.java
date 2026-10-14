@@ -16,6 +16,7 @@ import com.onepunchcrafts.minecraft.MinecraftAttributeScale;
 import com.onepunchcrafts.runtime.OnePunchRuntime;
 import com.onepunchcrafts.content.SaitamaContent;
 import com.onepunchcrafts.content.BorosContent;
+import com.onepunchcrafts.content.GarouContent;
 import com.onepunchcrafts.network.packet.PowerStateSnapshotPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerPlayer;
@@ -101,6 +102,7 @@ public class OnePunchCrafts {
     public OnePunchCrafts() {
         OnePunchRuntime.register(SaitamaContent::register);
         OnePunchRuntime.register(BorosContent::register);
+        OnePunchRuntime.register(GarouContent::register);
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();
 
         // Register the commonSetup method for modloading

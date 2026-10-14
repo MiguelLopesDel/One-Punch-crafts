@@ -1,5 +1,6 @@
 package com.onepunchcrafts.minecraft;
 
+import com.onepunchcrafts.content.GarouContent;
 import com.onepunchcrafts.util.HelpUtility;
 import com.onepunchcrafts.runtime.combat.DamagePipeline;
 import net.minecraft.server.level.ServerPlayer;
@@ -34,7 +35,12 @@ public final class ForgeInboundDamageAdapter {
     }
 
     private static void protect(net.minecraft.world.entity.LivingEntity target, net.minecraftforge.eventbus.api.Event event) {
-        if (target instanceof ServerPlayer player && isSaitama(player)) event.setCanceled(true);
+        if (target instanceof ServerPlayer player && (isSaitama(player) || isAscending(player))) event.setCanceled(true);
+    }
+
+    /** Garou cannot be interrupted while the cosmic power is being handed down. */
+    private static boolean isAscending(ServerPlayer player) {
+        return HelpUtility.getSkillData(player).getPowerState().tags().contains(GarouContent.TAG_ASCENDING);
     }
 
     private static boolean isSaitama(ServerPlayer player) {

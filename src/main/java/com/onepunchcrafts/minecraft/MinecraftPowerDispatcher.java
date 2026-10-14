@@ -5,6 +5,9 @@ import com.onepunchcrafts.runtime.OnePunchRuntime;
 import com.onepunchcrafts.api.Id;
 import com.onepunchcrafts.api.ability.AbilityContext;
 import com.onepunchcrafts.content.SaitamaContent;
+import com.onepunchcrafts.content.GarouContent;
+import com.onepunchcrafts.network.NetworkRegister;
+import com.onepunchcrafts.network.packet.PowerStateSnapshotPacket;
 import com.onepunchcrafts.runtime.state.PowerState;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -24,8 +27,12 @@ public final class MinecraftPowerDispatcher {
     public static boolean primaryAttack(ServerPlayer player, Entity target) {
         if (!(target instanceof LivingEntity living)) return false;
         PowerState state = HelpUtility.getSkillData(player).getPowerState();
-        return OnePunchRuntime.POWERS.primaryAttack(state, context(player, state, Optional.of(living), List.of()),
+        boolean handled = OnePunchRuntime.POWERS.primaryAttack(state, context(player, state, Optional.of(living), List.of()),
                 new MinecraftExecutionSink(player));
+        if (handled && GarouContent.FLOWING_WATER.equals(state.abilities().selectedTechnique()))
+            GarouAnimation.play(player, state.tags().contains(GarouContent.TAG_MODE_SAITAMA)
+                    ? "garou_mode_saitama_punch" : "garou_jab", 7);
+        return handled;
     }
 
     public static void activate(ServerPlayer player, Id techniqueId) {
@@ -39,8 +46,13 @@ public final class MinecraftPowerDispatcher {
                     entity -> entity != player && entity.isAlive()).stream()
                     .sorted(Comparator.comparingDouble(player::distanceToSqr)).map(Entity::getStringUUID).toList();
         }
+        if (garouNeedsTarget(techniqueId)) primary = rayTarget(player, 48);
         OnePunchRuntime.POWERS.activate(state, techniqueId, context(player, state, primary, captured),
                 new MinecraftExecutionSink(player));
+        // Cast techniques can add/remove form and mode tags immediately. The
+        // owning client needs that authoritative view for the HUD and local
+        // cosmic material; the VFX packet remains the remote presentation.
+        NetworkRegister.sendToPlayer(player, new PowerStateSnapshotPacket(PowerStateCodec.encode(state)));
     }
 
     public static void tick(ServerPlayer player) {
@@ -48,6 +60,7 @@ public final class MinecraftPowerDispatcher {
         if (!state.powerSetId().equals(PowerState.NONE))
             OnePunchRuntime.POWERS.tick(state, player.serverLevel().getGameTime(), new MinecraftExecutionSink(player));
         SaitamaMinecraftSystem.tick(player);
+        GarouMinecraftSystem.tick(player);
     }
 
     private static AbilityContext context(ServerPlayer player, PowerState state, Optional<LivingEntity> target,
@@ -68,5 +81,12 @@ public final class MinecraftPowerDispatcher {
                     Vec3 to = entity.getBoundingBox().getCenter().subtract(start);
                     return to.normalize().dot(look) > 0.995;
                 }).min(Comparator.comparingDouble(player::distanceToSqr));
+    }
+
+    private static boolean garouNeedsTarget(Id technique) {
+        return technique.equals(GarouContent.GOD_SLAYER) || technique.equals(GarouContent.OPPONENT_MODE)
+                || technique.equals(GarouContent.GRAVITY_KNUCKLE) || technique.equals(GarouContent.NUCLEAR_FISSION)
+                || technique.equals(GarouContent.NUCLEAR_GRAVITY_KNUCKLE) || technique.equals(GarouContent.PORTAL_STRIKE)
+                || technique.equals(GarouContent.PORTAL_COMBO) || technique.equals(GarouContent.COSMIC_CALAMITY);
     }
 }

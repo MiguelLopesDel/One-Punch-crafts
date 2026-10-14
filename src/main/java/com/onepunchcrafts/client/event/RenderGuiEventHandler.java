@@ -8,6 +8,7 @@ import com.onepunchcrafts.client.gui.TechniqueIconRenderer;
 import com.onepunchcrafts.util.HelpUtility;
 import com.onepunchcrafts.api.Id;
 import com.onepunchcrafts.api.Technique;
+import com.onepunchcrafts.content.GarouContent;
 import com.onepunchcrafts.runtime.OnePunchRuntime;
 import com.onepunchcrafts.runtime.state.PowerState;
 import net.minecraft.client.Minecraft;
@@ -39,6 +40,8 @@ public class RenderGuiEventHandler {
         PowerState state = HelpUtility.getSkillData(player).getPowerState();
         if (!state.powerSetId().equals(PowerState.NONE)) {
             renderTechnique(state, width, height, font, guiGraphics);
+            if (state.powerSetId().equals(GarouContent.POWER_SET))
+                renderGarouPower(state, width, font, guiGraphics);
             if (HelpUtility.getSkillData(player).getSkillPack() instanceof BorosPack boros)
                 renderBorosEnergy(boros, width, height, font, guiGraphics);
             return;
@@ -106,5 +109,22 @@ public class RenderGuiEventHandler {
 
         guiGraphics.fill(x - 2, y - 1, x + textWidth + 2, y + 10, 0x88000000);
         guiGraphics.drawString(font, Component.literal(text), x, y, color, false);
+    }
+
+    private static void renderGarouPower(PowerState state, int width, Font font, GuiGraphics graphics) {
+        double maximum = state.resources().maximum(GarouContent.ENERGY);
+        if (maximum <= 0) return;
+        double percentage = Math.max(0, Math.min(100, state.resources().current(GarouContent.ENERGY) / maximum * 100.0));
+        String formKey = state.tags().contains(GarouContent.TAG_COSMIC)
+                ? "hud.onepunchcrafts.garou.form.cosmic"
+                : state.tags().contains(GarouContent.TAG_MONSTER)
+                ? "hud.onepunchcrafts.garou.form.monster" : "hud.onepunchcrafts.garou.form.base";
+        Component text = Component.translatable("hud.onepunchcrafts.garou.power", String.format("%.0f", percentage),
+                Component.translatable(formKey));
+        int color = percentage > 50 ? 0xFFB77CFF : percentage > 20 ? 0xFFFFC65A : 0xFFFF5A70;
+        int textWidth = font.width(text);
+        int x = (width - textWidth) / 2;
+        graphics.fill(x - 2, 4, x + textWidth + 2, 15, 0x88000000);
+        graphics.drawString(font, text, x, 5, color, false);
     }
 }

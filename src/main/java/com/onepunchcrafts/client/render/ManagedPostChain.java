@@ -221,6 +221,11 @@ public final class ManagedPostChain {
         if (uniform != null) uniform.set(x, y);
     }
 
+    public static void setVec4(EffectInstance effect, String name, float x, float y, float z, float w) {
+        Uniform uniform = effect.getUniform(name);
+        if (uniform != null) uniform.set(x, y, z, w);
+    }
+
     public static void setFloat(EffectInstance effect, String name, float value) {
         Uniform uniform = effect.getUniform(name);
         if (uniform != null) uniform.set(value);

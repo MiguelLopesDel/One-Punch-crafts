@@ -29,6 +29,7 @@ eclipse
 /run[0-9]*/
 src/generated
 /libs/
+/extra/
 changelog.txt
 
 # Files from Forge MDK

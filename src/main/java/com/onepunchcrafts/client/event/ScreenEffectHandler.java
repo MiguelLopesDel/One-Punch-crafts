@@ -19,9 +19,12 @@ public class ScreenEffectHandler {
     private static final Random random = new Random();
 
     public static void addEffect(float intensity, int duration, float fov) {
-        shakeIntensity = intensity;
-        shakeTicks = duration;
-        targetFovMultiplier = fov;
+        // Several hits may resolve on the same client tick (a portal combo or
+        // an area burst). Keep the strongest readable kick instead of the
+        // packet that happened to arrive last cancelling it.
+        shakeIntensity = Math.max(shakeIntensity, intensity);
+        shakeTicks = Math.max(shakeTicks, duration);
+        targetFovMultiplier = Math.min(targetFovMultiplier, fov);
     }
 
     @SubscribeEvent

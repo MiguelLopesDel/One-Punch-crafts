@@ -22,7 +22,8 @@ public record Timeline(Id id, int durationTicks, List<Step> steps) {
     public record Step(int tick, Command command) {}
 
     public sealed interface Command permits Command.Cue, Command.StrikeTarget, Command.StrikeCone,
-            Command.StrikeArea, Command.StrikeCylinder, Command.DestroyCylinder, Command.TeleportToTarget, Command.Dash {
+            Command.StrikeArea, Command.StrikeCylinder, Command.DestroyCylinder, Command.TeleportToTarget,
+            Command.Dash, Command.ApplyEffect {
         record Cue(Id cueId, Params params) implements Command {}
         record StrikeTarget(Id strikeId, TargetRef target) implements Command {}
         record StrikeCone(Id strikeId, double range, double halfAngleDegrees) implements Command {}
@@ -31,6 +32,8 @@ public record Timeline(Id id, int durationTicks, List<Step> steps) {
         record DestroyCylinder(double radius, double length) implements Command {}
         record TeleportToTarget(TargetRef target) implements Command {}
         record Dash(double distance) implements Command {}
+        /** Applies a registered, time-bounded effect at this exact timeline beat. */
+        record ApplyEffect(Id effectId) implements Command {}
     }
 
     public enum TargetRef { PRIMARY, NEXT_CAPTURED }

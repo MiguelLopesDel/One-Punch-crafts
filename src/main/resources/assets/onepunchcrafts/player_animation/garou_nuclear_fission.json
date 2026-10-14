@@ -1,0 +1,9 @@
+{
+  "format_version": "1.8.0",
+  "animations": { "garou_nuclear_fission": { "animation_length": 0.8, "bones": {
+    "torso": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.32": { "vector": [8,-14,0] }, "0.55": { "vector": [-6,22,0] }, "0.8": { "vector": [0,0,0] } }, "position": { "0.0": { "vector": [0,0,0] }, "0.32": { "vector": [0,-0.4,0.8] }, "0.55": { "vector": [0,0,-2.1] }, "0.8": { "vector": [0,0,0] } } },
+    "head": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.32": { "vector": [-8,12,0] }, "0.55": { "vector": [-4,-16,0] }, "0.8": { "vector": [0,0,0] } } },
+    "right_arm": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.32": { "vector": [-64,-34,26] }, "0.55": { "vector": [-128,0,0] }, "0.8": { "vector": [0,0,0] } } },
+    "left_arm": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.32": { "vector": [-44,22,-16] }, "0.55": { "vector": [-62,8,-5] }, "0.8": { "vector": [0,0,0] } } }
+  } } }, "geckolib_format_version": 2
+}

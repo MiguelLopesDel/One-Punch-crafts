@@ -1,0 +1,11 @@
+{
+  "format_version": "1.8.0",
+  "animations": { "garou_uppercut": { "animation_length": 0.45, "bones": {
+    "torso": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.14": { "vector": [22,0,0] }, "0.28": { "vector": [-18,0,0] }, "0.45": { "vector": [0,0,0] } }, "position": { "0.0": { "vector": [0,0,0] }, "0.14": { "vector": [0,-1.2,0.3] }, "0.28": { "vector": [0,0.4,-0.8] }, "0.45": { "vector": [0,0,0] } } },
+    "head": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.14": { "vector": [-16,0,0] }, "0.28": { "vector": [14,0,0] }, "0.45": { "vector": [0,0,0] } } },
+    "right_arm": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.14": { "vector": [-26,-18,14] }, "0.28": { "vector": [-136,-4,0] }, "0.45": { "vector": [0,0,0] } } },
+    "left_arm": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.14": { "vector": [-50,18,-14] }, "0.28": { "vector": [-72,16,-10] }, "0.45": { "vector": [0,0,0] } } },
+    "right_leg": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.14": { "vector": [25,0,0] }, "0.28": { "vector": [-18,0,0] }, "0.45": { "vector": [0,0,0] } } },
+    "left_leg": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.14": { "vector": [25,0,0] }, "0.28": { "vector": [-18,0,0] }, "0.45": { "vector": [0,0,0] } } }
+  } } }, "geckolib_format_version": 2
+}

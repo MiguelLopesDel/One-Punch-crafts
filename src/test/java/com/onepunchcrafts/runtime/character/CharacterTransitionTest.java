@@ -46,18 +46,33 @@ public class CharacterTransitionTest {
                 runtime.operations);
     }
 
+    @Test
+    void assigningGarouClearsThePreviousLegacyAndRuntimeProjection() {
+        RecordingRuntime runtime = RecordingRuntime.boros();
+
+        CharacterTransition.apply(CharacterIdentity.GAROU, runtime);
+
+        assertTrue(runtime.garou);
+        assertFalse(runtime.boros);
+        assertFalse(runtime.saitama);
+        assertEquals(List.of("resetProjection", "clearLegacyPack", "clearPowerSet",
+                "installGarou", "sync"), runtime.operations);
+    }
+
     /** Allows the core contract to run without resolving the Minecraft dependency graph. */
     public static void main(String[] args) {
         CharacterTransitionTest test = new CharacterTransitionTest();
         test.borosToSaitamaClearsEveryPreviousIdentityBeforeInstallingSaitama();
         test.saitamaToBorosClearsEveryPreviousIdentityBeforeInstallingBoros();
         test.removingACharacterLeavesNeitherIdentityInstalled();
+        test.assigningGarouClearsThePreviousLegacyAndRuntimeProjection();
     }
 
     private static final class RecordingRuntime implements CharacterTransition.Runtime {
         private final List<String> operations = new ArrayList<>();
         private boolean boros;
         private boolean saitama;
+        private boolean garou;
 
         private RecordingRuntime(boolean boros, boolean saitama) {
             this.boros = boros;
@@ -70,9 +85,10 @@ public class CharacterTransitionTest {
 
         @Override public void resetProjection() { operations.add("resetProjection"); }
         @Override public void clearLegacyPack() { operations.add("clearLegacyPack"); boros = false; }
-        @Override public void clearPowerSet() { operations.add("clearPowerSet"); saitama = false; }
+        @Override public void clearPowerSet() { operations.add("clearPowerSet"); saitama = false; garou = false; }
         @Override public void installSaitama() { operations.add("installSaitama"); saitama = true; }
         @Override public void installBoros() { operations.add("installBoros"); boros = true; }
+        @Override public void installGarou() { operations.add("installGarou"); garou = true; }
         @Override public void sync() { operations.add("sync"); }
     }
 }

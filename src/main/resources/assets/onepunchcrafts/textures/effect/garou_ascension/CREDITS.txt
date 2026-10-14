@@ -1,0 +1,20 @@
+Textures for Garou's ascension cinematic
+
+earth_extra.png (2048 x 1024, one map per channel)
+    R (Earth's city lights) and G (Earth's clouds): Solar System Scope (INOVE), 2k planetary
+    texture maps based on NASA elevation and imagery data, licensed CC BY 4.0
+    (https://creativecommons.org/licenses/by/4.0/). https://www.solarsystemscope.com/textures/
+    B (the Moon's elevation, LRO LOLA) and A (the Moon's colour, LRO LROC WAC mosaic): NASA's
+    Scientific Visualization Studio, CGI Moon Kit, public domain. https://svs.gsfc.nasa.gov/4720/
+
+planets.png (1024 x 2048 atlas)
+    Colour: Mercury, Venus, Mars, Jupiter, Saturn and its ring, Uranus, Neptune, the Milky Way
+    and Earth by day, from the same Solar System Scope maps (CC BY 4.0).
+    Alpha of rows 4-7: a procedural cosmic-web map, original to this project
+    (tools/textures/cosmic_web.py).
+
+god_point.png, god_walk.png, god_moon_panels.png and their *_depth.png maps
+    Transparent placeholders: picture slots a resource pack may fill.
+
+Changes: downscaled, the maps combined into the two files above by channel and atlas cell,
+converted to PNG. Regenerate with tools/textures/garou_ascension_textures.py.

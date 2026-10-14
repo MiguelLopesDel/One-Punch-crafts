@@ -15,7 +15,7 @@ import static com.onepunchcrafts.OnePunchCrafts.MODID;
 public class NetworkRegister {
 
     private static int id = 0;
-    private static final String PROTOCOL_VERSION = "6";
+    private static final String PROTOCOL_VERSION = "7";
     private static final SimpleChannel INSTANCE = NetworkRegistry.newSimpleChannel(new ResourceLocation(MODID, "main"),
             () -> PROTOCOL_VERSION, PROTOCOL_VERSION::equals, PROTOCOL_VERSION::equals
     );
@@ -146,6 +146,11 @@ public class NetworkRegister {
                 .decoder(SaitamaTechniqueVfxPacket::new)
                 .consumerMainThread(SaitamaTechniqueVfxPacket::handle)
                 .add();
+        INSTANCE.messageBuilder(GarouVfxPacket.class, ++id, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(GarouVfxPacket::encode)
+                .decoder(GarouVfxPacket::new)
+                .consumerMainThread(GarouVfxPacket::handle)
+                .add();
         INSTANCE.messageBuilder(SetVfxPreferenceIntentPacket.class, ++id, NetworkDirection.PLAY_TO_SERVER)
                 .encoder(SetVfxPreferenceIntentPacket::encode)
                 .decoder(SetVfxPreferenceIntentPacket::new)
@@ -155,6 +160,11 @@ public class NetworkRegister {
                 .encoder(VfxPreferenceDeltaPacket::encode)
                 .decoder(VfxPreferenceDeltaPacket::new)
                 .consumerMainThread(VfxPreferenceDeltaPacket::handle)
+                .add();
+        INSTANCE.messageBuilder(GarouAscensionSkipIntentPacket.class, ++id, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(GarouAscensionSkipIntentPacket::encode)
+                .decoder(GarouAscensionSkipIntentPacket::new)
+                .consumerMainThread(GarouAscensionSkipIntentPacket::handle)
                 .add();
     }
 

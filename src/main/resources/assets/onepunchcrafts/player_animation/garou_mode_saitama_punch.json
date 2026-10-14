@@ -1,0 +1,9 @@
+{
+  "format_version": "1.8.0",
+  "animations": { "garou_mode_saitama_punch": { "animation_length": 0.35, "bones": {
+    "torso": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.16": { "vector": [1,-4,0] }, "0.24": { "vector": [-1,6,0] }, "0.35": { "vector": [0,0,0] } } },
+    "head": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.16": { "vector": [-1,0,0] }, "0.35": { "vector": [0,0,0] } } },
+    "right_arm": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.16": { "vector": [-12,-3,2] }, "0.24": { "vector": [-102,0,0] }, "0.35": { "vector": [0,0,0] } }, "position": { "0.0": { "vector": [0,0,0] }, "0.24": { "vector": [0,0,-4.5] }, "0.35": { "vector": [0,0,0] } } },
+    "left_arm": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.16": { "vector": [-8,3,-2] }, "0.24": { "vector": [-14,0,0] }, "0.35": { "vector": [0,0,0] } } }
+  } } }, "geckolib_format_version": 2
+}

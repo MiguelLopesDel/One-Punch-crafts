@@ -5,7 +5,7 @@ import com.onepunchcrafts.api.Id;
 import java.util.List;
 import java.util.Objects;
 
-/** Data-only effect; persistence never serializes code or lambdas. */
+/** Data-only effect; persistence never serializes code or lambdas. A duration of zero is permanent until removed. */
 public record EffectSpec(
         Id id,
         int durationTicks,

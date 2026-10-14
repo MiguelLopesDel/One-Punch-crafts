@@ -1,0 +1,11 @@
+{
+  "format_version": "1.8.0",
+  "animations": { "garou_god_slayer": { "animation_length": 0.8, "bones": {
+    "torso": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.12": { "vector": [18,0,0] }, "0.28": { "vector": [-10,20,0] }, "0.46": { "vector": [-4,-28,0] }, "0.8": { "vector": [0,0,0] } }, "position": { "0.0": { "vector": [0,0,0] }, "0.12": { "vector": [0,-1.4,1] }, "0.28": { "vector": [0,0,-4] }, "0.8": { "vector": [0,0,0] } } },
+    "head": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.12": { "vector": [-14,0,0] }, "0.46": { "vector": [4,-18,0] }, "0.8": { "vector": [0,0,0] } } },
+    "right_arm": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.12": { "vector": [-58,-24,24] }, "0.28": { "vector": [-112,-12,10] }, "0.46": { "vector": [-92,28,-16] }, "0.8": { "vector": [0,0,0] } } },
+    "left_arm": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.12": { "vector": [-56,24,-24] }, "0.28": { "vector": [-96,14,-10] }, "0.46": { "vector": [-118,-18,12] }, "0.8": { "vector": [0,0,0] } } },
+    "right_leg": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.12": { "vector": [28,0,0] }, "0.28": { "vector": [-20,0,0] }, "0.8": { "vector": [0,0,0] } } },
+    "left_leg": { "rotation": { "0.0": { "vector": [0,0,0] }, "0.12": { "vector": [-20,0,0] }, "0.28": { "vector": [16,0,0] }, "0.8": { "vector": [0,0,0] } } }
+  } } }, "geckolib_format_version": 2
+}

@@ -1,0 +1,96 @@
+{
+  "targets": [
+    "swap",
+    "panel",
+    "prev"
+  ],
+  "passes": [
+    {
+      "name": "blit",
+      "intarget": "panel",
+      "outtarget": "prev"
+    },
+    {
+      "name": "onepunchcrafts:garou_ascension",
+      "intarget": "minecraft:main",
+      "outtarget": "swap",
+      "auxtargets": [
+        {
+          "name": "DepthSampler",
+          "id": "minecraft:main:depth"
+        },
+        {
+          "name": "EarthExtraSampler",
+          "id": "onepunchcrafts:garou_ascension/earth_extra",
+          "width": 2048,
+          "height": 1024,
+          "bilinear": true
+        },
+        {
+          "name": "PlanetsSampler",
+          "id": "onepunchcrafts:garou_ascension/planets",
+          "width": 1024,
+          "height": 2048,
+          "bilinear": true
+        },
+        {
+          "name": "GodPointSampler",
+          "id": "onepunchcrafts:garou_ascension/god_point",
+          "width": 1,
+          "height": 1,
+          "bilinear": true
+        },
+        {
+          "name": "GodPointDepthSampler",
+          "id": "onepunchcrafts:garou_ascension/god_point_depth",
+          "width": 1,
+          "height": 1,
+          "bilinear": true
+        },
+        {
+          "name": "GodWalkSampler",
+          "id": "onepunchcrafts:garou_ascension/god_walk",
+          "width": 1,
+          "height": 1,
+          "bilinear": true
+        },
+        {
+          "name": "GodWalkDepthSampler",
+          "id": "onepunchcrafts:garou_ascension/god_walk_depth",
+          "width": 1,
+          "height": 1,
+          "bilinear": true
+        },
+        {
+          "name": "MoonPanelsSampler",
+          "id": "onepunchcrafts:garou_ascension/god_moon_panels",
+          "width": 1,
+          "height": 1,
+          "bilinear": true
+        }
+      ]
+    },
+    {
+      "name": "onepunchcrafts:garou_ascension_capture",
+      "intarget": "swap",
+      "outtarget": "panel",
+      "auxtargets": [
+        {
+          "name": "PrevSampler",
+          "id": "prev"
+        }
+      ]
+    },
+    {
+      "name": "onepunchcrafts:garou_ascension_page",
+      "intarget": "swap",
+      "outtarget": "minecraft:main",
+      "auxtargets": [
+        {
+          "name": "PanelSampler",
+          "id": "panel"
+        }
+      ]
+    }
+  ]
+}

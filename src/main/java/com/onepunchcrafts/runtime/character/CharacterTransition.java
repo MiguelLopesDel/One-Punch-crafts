@@ -21,6 +21,7 @@ public final class CharacterTransition {
         switch (target) {
             case SAITAMA -> runtime.installSaitama();
             case BOROS -> runtime.installBoros();
+            case GAROU -> runtime.installGarou();
             case NONE -> { }
         }
 
@@ -33,6 +34,7 @@ public final class CharacterTransition {
         void clearPowerSet();
         void installSaitama();
         void installBoros();
+        void installGarou();
         void sync();
     }
 }

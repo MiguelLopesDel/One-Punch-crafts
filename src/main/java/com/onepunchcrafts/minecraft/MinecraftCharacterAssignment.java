@@ -9,6 +9,7 @@ import com.onepunchcrafts.util.HelpUtility;
 import com.onepunchcrafts.runtime.OnePunchRuntime;
 import com.onepunchcrafts.content.SaitamaContent;
 import com.onepunchcrafts.content.BorosContent;
+import com.onepunchcrafts.content.GarouContent;
 import com.onepunchcrafts.runtime.character.CharacterIdentity;
 import com.onepunchcrafts.runtime.character.CharacterTransition;
 import net.minecraft.server.level.ServerPlayer;
@@ -37,6 +38,7 @@ public final class MinecraftCharacterAssignment {
         @Override
         public void resetProjection() {
             SaitamaMinecraftSystem.clear(player);
+            GarouMinecraftSystem.clear(player);
             HelpUtility.resetCharacterProjection(player);
         }
 
@@ -63,6 +65,12 @@ public final class MinecraftCharacterAssignment {
             OnePunchRuntime.POWERS.assign(capability.getPowerState(), BorosContent.POWER_SET);
             player.getAttribute(Attributes.MAX_HEALTH).setBaseValue(boros.getMAX_HEALTH());
             player.setHealth(boros.getMAX_HEALTH());
+        }
+
+        @Override
+        public void installGarou() {
+            OnePunchRuntime.POWERS.assign(capability.getPowerState(), GarouContent.POWER_SET);
+            GarouMinecraftSystem.tick(player);
         }
 
         @Override

@@ -4,5 +4,6 @@ package com.onepunchcrafts.runtime.character;
 public enum CharacterIdentity {
     NONE,
     SAITAMA,
-    BOROS
+    BOROS,
+    GAROU
 }

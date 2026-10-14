@@ -43,6 +43,9 @@ public class OneUtilCommand {
                         .then(Commands.literal("setisboros").then(
                                 Commands.argument("isBoros", BoolArgumentType.bool()).executes(setBoros())
                         ))
+                        .then(Commands.literal("setisgarou").then(
+                                Commands.argument("isGarou", BoolArgumentType.bool()).executes(setGarou())
+                        ))
                 )
                 .then(Commands.literal("extremejump")
                         .then(Commands.literal("set")
@@ -121,6 +124,18 @@ public class OneUtilCommand {
             var player = arguments.getArgument(target, EntitySelector.class).findSinglePlayer(source);
             MinecraftCharacterAssignment.assign(player,
                     isBoros ? CharacterIdentity.BOROS : CharacterIdentity.NONE);
+            source.sendSuccess(() -> MutableComponent.create(new LiteralContents("sucess")), false);
+            return 1;
+        };
+    }
+
+    private static Command<CommandSourceStack> setGarou() {
+        return arguments -> {
+            CommandSourceStack source = arguments.getSource();
+            boolean isGarou = arguments.getArgument("isGarou", Boolean.class);
+            var player = arguments.getArgument(target, EntitySelector.class).findSinglePlayer(source);
+            MinecraftCharacterAssignment.assign(player,
+                    isGarou ? CharacterIdentity.GAROU : CharacterIdentity.NONE);
             source.sendSuccess(() -> MutableComponent.create(new LiteralContents("sucess")), false);
             return 1;
         };

@@ -26,7 +26,12 @@ public final class EffectContainer {
                 expirations.remove(old);
             }
         }
-        ActiveEffect effect = new ActiveEffect(spec, now, now + spec.durationTicks(), now);
+        // A zero duration is the declarative spelling for an effect that is
+        // explicitly removed by gameplay (forms, stances and modes).  It must
+        // never age out because a player happened to stay in a world a long
+        // time; its on-expire operations still run when remove is requested.
+        long expiresAt = spec.durationTicks() == 0 ? Long.MAX_VALUE : now + spec.durationTicks();
+        ActiveEffect effect = new ActiveEffect(spec, now, expiresAt, now);
         instances.add(effect);
         expirations.add(effect);
         spec.onApply().forEach(sink);
@@ -58,6 +63,18 @@ public final class EffectContainer {
     }
 
     public int count(Id effect) { return active.getOrDefault(effect, List.of()).size(); }
+
+    /** Explicitly ends every active instance and emits its normal expiry operations. */
+    public boolean remove(Id effectId, Consumer<EffectSpec.Operation> sink) {
+        List<ActiveEffect> instances = active.remove(effectId);
+        if (instances == null || instances.isEmpty()) return false;
+        for (ActiveEffect effect : instances) {
+            expirations.remove(effect);
+            effect.spec.onExpire().forEach(sink);
+        }
+        dirty = true;
+        return true;
+    }
     public void clear() { if (!active.isEmpty()) { active.clear(); expirations.clear(); dirty = true; } }
     public boolean consumeDirty() { boolean value = dirty; dirty = false; return value; }
 

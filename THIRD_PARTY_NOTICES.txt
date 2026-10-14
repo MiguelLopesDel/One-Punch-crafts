@@ -5,6 +5,22 @@ kit and other third-party material. These terms apply only to the respective
 third-party material. They do not license the original One Punch Crafts code,
 which is governed by the repository's LICENSE file.
 
+=== Planet textures (Garou's ascension cinematic) ===
+src/main/resources/assets/onepunchcrafts/textures/effect/garou_ascension/ holds
+resampled copies of:
+- the Solar System Scope 2k planetary texture maps (Earth day, night and clouds,
+  Mercury, Venus, Mars, Jupiter, Saturn and its ring, Uranus, Neptune, and the Milky
+  Way), by INOVE / Solar System Scope, based on NASA elevation and imagery data,
+  licensed under Creative Commons Attribution 4.0 International
+  (https://creativecommons.org/licenses/by/4.0/).
+  Source: https://www.solarsystemscope.com/textures/
+- the Moon's colour (LRO LROC WAC mosaic) and elevation (LRO LOLA) from NASA's
+  Scientific Visualization Studio CGI Moon Kit, public domain.
+  Source: https://svs.gsfc.nasa.gov/4720/
+Changes: downscaled, the maps combined into two files by channel and atlas cell
+(earth_extra.png, planets.png), converted to PNG (tools/textures/garou_ascension_textures.py).
+See CREDITS.txt in that folder for which map is where.
+
 Unless noted below, Minecraft Forge, Forge Mod Loader, and all 
 parts herein are licensed under the terms of the LGPL 2.1 found
 here http://www.gnu.org/licenses/old-licenses/lgpl-2.1.txt and 
