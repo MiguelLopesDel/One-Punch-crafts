@@ -121,6 +121,9 @@ public class OnePunchCrafts {
         // Register ourselves for server and other game events we are interested in
         MinecraftForge.EVENT_BUS.register(this);
         RegisterSounds.register(modEventBus);
+        com.onepunchcrafts.common.RegisterEffects.register(modEventBus);
+        net.minecraftforge.fml.ModLoadingContext.get().registerConfig(
+                net.minecraftforge.fml.config.ModConfig.Type.SERVER, ServerConfig.SPEC);
         net.minecraftforge.fml.ModLoadingContext.get().registerConfig(
                 net.minecraftforge.fml.config.ModConfig.Type.CLIENT,
                 com.onepunchcrafts.client.ClientConfig.SPEC);

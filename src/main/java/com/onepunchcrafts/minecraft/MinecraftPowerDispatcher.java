@@ -46,7 +46,8 @@ public final class MinecraftPowerDispatcher {
                     entity -> entity != player && entity.isAlive()).stream()
                     .sorted(Comparator.comparingDouble(player::distanceToSqr)).map(Entity::getStringUUID).toList();
         }
-        if (garouNeedsTarget(techniqueId)) primary = rayTarget(player, 48);
+        if (garouNeedsTarget(techniqueId)) primary = rayTarget(player,
+                techniqueId.equals(GarouContent.NUCLEAR_FISSION) ? MinecraftExecutionSink.NUCLEAR_REACH : 48);
         OnePunchRuntime.POWERS.activate(state, techniqueId, context(player, state, primary, captured),
                 new MinecraftExecutionSink(player));
         // Cast techniques can add/remove form and mode tags immediately. The

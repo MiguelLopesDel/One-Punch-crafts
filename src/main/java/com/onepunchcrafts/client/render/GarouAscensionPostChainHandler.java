@@ -29,14 +29,34 @@ import static com.onepunchcrafts.client.render.ManagedPostChain.setVec4;
  */
 @Mod.EventBusSubscriber(modid = MODID, value = Dist.CLIENT)
 public final class GarouAscensionPostChainHandler {
-    private static final ManagedPostChain CHAIN = new ManagedPostChain(
-            new ResourceLocation(MODID, "shaders/post/garou_ascension.json"), "Garou Ascension");
+    /*
+     * One chain per kind of scene, each running only its scene's program (see the top of
+     * garou_ascension.fsh): the land; the hand-overs between the land and space; the Moon, the
+     * panels and the solar system; and the universe of galaxies, drawn at half the screen's
+     * resolution (dots and thin lines of light on black: the loss does not show, the 4x does).
+     */
+    private static final ManagedPostChain WORLD = new ManagedPostChain(
+            new ResourceLocation(MODID, "shaders/post/garou_ascension_world.json"), "Garou Ascension (world)");
+    private static final ManagedPostChain DISSOLVE = new ManagedPostChain(
+            new ResourceLocation(MODID, "shaders/post/garou_ascension_dissolve.json"), "Garou Ascension (dissolve)");
+    private static final ManagedPostChain SPACE = new ManagedPostChain(
+            new ResourceLocation(MODID, "shaders/post/garou_ascension_space.json"), "Garou Ascension (space)");
+    private static final ManagedPostChain UNIVERSE = new ManagedPostChain(
+            new ResourceLocation(MODID, "shaders/post/garou_ascension_universe.json"), "Garou Ascension (universe)")
+            .scaledTarget("half", 0.5f);
+
+    /** The chain for this frame. */
+    private static ManagedPostChain chainFor(GarouAscensionScript.Space space, float spaceMix) {
+        if (space == null || spaceMix <= 0) return WORLD;
+        if (spaceMix < 1) return DISSOLVE;
+        return space.universe() > 0 || space.web() > 0 ? UNIVERSE : SPACE;
+    }
 
     private GarouAscensionPostChainHandler() {}
 
     @SubscribeEvent
     public static void onRenderStage(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL || !CHAIN.isActive()) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) return;
         Vec3 camera = event.getCamera().getPosition();
@@ -46,7 +66,8 @@ public final class GarouAscensionPostChainHandler {
         GarouAscensionScript.Frame frame = view.frame();
         GarouAscensionScript.Stage stage = view.stage();
         Matrix4f projection = new Matrix4f(event.getProjectionMatrix());
-        Matrix4f modelView = new Matrix4f(event.getPoseStack().last().pose());
+        // not event.getPoseStack(): at AFTER_LEVEL that holds the projection, not the camera
+        Matrix4f modelView = ManagedPostChain.afterLevelViewRotation();
         Matrix4f invProjection = new Matrix4f(projection).invert();
         Matrix4f invView = new Matrix4f(modelView).invert();
         Vec3 headRel = stage.head().subtract(camera);
@@ -65,7 +86,9 @@ public final class GarouAscensionPostChainHandler {
 
         logState(view, frame, camera, stage);
 
-        CHAIN.process(event.getPartialTick(), effect -> {
+        ManagedPostChain chain = chainFor(space, space == null ? 0 : frame.spaceMix());
+        if (!chain.isActive()) return;
+        chain.process(event.getPartialTick(), effect -> {
             setMatrix(effect, "InvProjMat", invProjection);
             setMatrix(effect, "InvViewMat", invView);
             setVec3(effect, "HeadRel", headRel);
@@ -87,17 +110,37 @@ public final class GarouAscensionPostChainHandler {
             setFloat(effect, "Invert", reduced ? 0 : frame.invert() * presented);
             setFloat(effect, "Seed", (view.casterId() % 997) / 997.0f);
             setFloat(effect, "iTime", time);
-            setFloat(effect, "SpaceMix", space == null ? 0 : 1);
+            // the picture is the world, space, or both dissolving at a hand-over
+            setFloat(effect, "SpaceMix", space == null ? 0 : frame.spaceMix());
             // the chapter's drawn panels, when the cut is on them
             GarouAscensionScript.PanelShot panelShot = view.presented() ? frame.panel() : null;
             setFloat(effect, "PanelMix", panelShot == null ? 0 : panelShot.mix());
             setFloat(effect, "PanelGrade", panelShot == null ? 0 : panelShot.grade());
+            // the 3D Moon lit as it is in Garou's sky while the camera flies out to it and back
+            setFloat(effect, "PanelLight", space != null && frame.beat() == GarouAscensionScript.Beat.MOON ? 1 : 0);
+            setFloat(effect, "PanelBlend", panelShot == null || panelShot.next() < 0 ? 0 : panelShot.blend());
             if (panelShot != null) {
-                GarouMoonPanels.Panel panel = GarouMoonPanels.panels().get(panelShot.index());
-                GarouMoonPanels.Panel first = GarouMoonPanels.panels().get(0);
+                java.util.List<GarouMoonPanels.Panel> panels = GarouMoonPanels.panels();
+                GarouMoonPanels.Panel panel = panels.get(panelShot.index());
+                GarouMoonPanels.Panel next = panels.get(Math.max(panelShot.next(), panelShot.index()));
+                GarouMoonPanels.Panel graded = panels.get(panelShot.gradeIndex());
                 setVec4(effect, "PanelRect", panel.u(), panel.v(), panel.width(), panel.height());
                 setVec4(effect, "PanelCam", panelShot.centreX(), panelShot.centreY(), panelShot.height(), panel.aspect());
-                setVec4(effect, "PanelMoon", first.moonX(), first.moonY(), first.moonRadius(), first.aspect());
+                setVec4(effect, "PanelRect2", next.u(), next.v(), next.width(), next.height());
+                setVec4(effect, "PanelCam2", panelShot.nextCentreX(), panelShot.nextCentreY(), panelShot.nextHeight(), next.aspect());
+                setVec4(effect, "PanelGradeRect", graded.u(), graded.v(), graded.width(), graded.height());
+                setVec4(effect, "PanelMoon", graded.moonX(), graded.moonY(), graded.moonRadius(), graded.aspect());
+            }
+            // the bank of cloud at a hand-over between the world and space, and the streaks of light
+            setFloat(effect, "CloudVeil", frame.veil());
+            setFloat(effect, "VeilRise", frame.veilRise());
+            GarouAscensionScript.Streak streak = view.presented() ? frame.streak() : null;
+            setFloat(effect, "StreakVisible", streak == null ? 0 : streak.visible());
+            if (streak != null) {
+                setVec3(effect, "StreakFrom", streak.from());
+                setVec3(effect, "StreakTo", streak.to());
+                setFloat(effect, "StreakHead", streak.head());
+                setFloat(effect, "StreakGod", streak.god() ? 1 : 0);
             }
             setVec3(effect, "GiftSunRel", gifts == null ? Vec3.ZERO : gifts.sun().subtract(camera));
             setVec3(effect, "GiftMoonRel", gifts == null ? Vec3.ZERO : gifts.moon().subtract(camera));
@@ -108,6 +151,7 @@ public final class GarouAscensionPostChainHandler {
                 setVec3(effect, "SpaceEye", space.eye());
                 setVec3(effect, "SpaceTarget", space.target());
                 setFloat(effect, "SpaceFov", space.fov());
+                setVec3(effect, "SpaceUp", space.up());
                 setVec3(effect, "SpaceGod", space.god());
                 setFloat(effect, "SpaceGodScale", space.godScale());
                 setFloat(effect, "SpaceFigure", space.figure());

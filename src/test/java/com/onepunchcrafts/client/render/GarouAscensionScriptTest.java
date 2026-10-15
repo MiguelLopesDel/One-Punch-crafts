@@ -7,6 +7,7 @@ import com.onepunchcrafts.content.GarouContent;
 import net.minecraft.world.phys.Vec3;
 import org.junit.jupiter.api.Test;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -21,7 +22,7 @@ class GarouAscensionScriptTest {
     @Test
     void buildupMatchesTheServerEffectAndBeatsPlayInOrder() {
         assertEquals(GarouContent.ASCENSION_TICKS, GarouAscensionScript.BUILDUP);
-        assertEquals(958, GarouAscensionScript.BUILDUP, "under fifty seconds");
+        assertEquals(1070, GarouAscensionScript.BUILDUP, "under a minute");
         Beat previous = Beat.FALLEN;
         for (float t = 0; t < GarouAscensionScript.BUILDUP; t += 0.5f) {
             Beat beat = at(t).beat();
@@ -40,8 +41,8 @@ class GarouAscensionScriptTest {
 
     @Test
     void onTheMoonGodRisesAndPointsAtGarou() {
-        var before = at(GarouAscensionScript.MOON_AT + 1).space();
-        var after = at(GarouAscensionScript.ARRIVE_AT - 1).space();
+        var before = at(GarouAscensionScript.MATCH_END).space();
+        var after = at(GarouAscensionScript.PANEL_OUT_AT).space();
         assertNotNull(before);
         assertEquals(1, before.figure(), 1e-6);
         assertTrue(after.god().y > before.god().y, "he rises");
@@ -51,57 +52,98 @@ class GarouAscensionScriptTest {
     }
 
     @Test
-    void godClimbsOntoTheMoonInFourCutsCloseOnTheLimb() {
-        int cuts = GarouAscensionScript.MOON_CUTS;
-        assertEquals(4, cuts, "hand, arm and head, hauled up, standing");
-        float span = GarouAscensionScript.EMERGE_TO - GarouAscensionScript.EMERGE_FROM;
-        Vec3 top = GarouAscensionScript.SPACE_MOON.add(0, GarouAscensionScript.SPACE_MOON_RADIUS, 0);
-        GarouAscensionScript.Space[] firstOfCut = new GarouAscensionScript.Space[cuts];
-        GarouAscensionScript.Space[] lastOfCut = new GarouAscensionScript.Space[cuts];
-        for (int cut = 0; cut < cuts; cut++) {
-            firstOfCut[cut] = at(GarouAscensionScript.EMERGE_FROM + span * cut / cuts + 0.5f).space();
-            lastOfCut[cut] = at(GarouAscensionScript.EMERGE_FROM + span * (cut + 1) / cuts - 0.5f).space();
-            assertTrue(firstOfCut[cut].eye().distanceTo(top) < 3, "close on the limb in cut " + cut);
-            assertEquals(1, firstOfCut[cut].moonSky(), 1e-4, "the page's blue sky behind the Moon");
+    void theCameraNeverCuts() {
+        for (var panels : java.util.List.of(java.util.List.<GarouMoonPanels.Panel>of(), PANELS)) {
+            Frame previous = GarouAscensionScript.frame(STAGE, 0, Float.NaN, panels, ASPECT);
+            for (float t = 0.25f; t < GarouAscensionScript.BUILDUP + 60; t += 0.25f) {
+                float release = GarouAscensionScript.BUILDUP;
+                Frame frame = GarouAscensionScript.frame(STAGE, t, release, panels, ASPECT);
+                assertTrue(Math.abs(frame.spaceMix() - previous.spaceMix()) < 0.1, "the picture jumped between world and space at " + t);
+                if (frame.space() != null && previous.space() != null) {
+                    Vec3 a = previous.space().target().subtract(previous.space().eye()).normalize();
+                    Vec3 b = frame.space().target().subtract(frame.space().eye()).normalize();
+                    double turn = Math.toDegrees(Math.acos(Math.min(1, a.dot(b))));
+                    assertTrue(turn < 6, "the space camera turned " + turn + " degrees at " + t);
+                }
+                // (the world camera only has to hold together where the world can be seen)
+                if (frame.spaceMix() < 0.95) {
+                    var a = previous.shot();
+                    var b = frame.shot();
+                    double moved = a.position().distanceTo(b.position());
+                    // a jump is judged against how far off the scene the camera is: far up, it moves fast
+                    double away = b.position().distanceTo(STAGE.anchor());
+                    assertTrue(moved < 5 + 0.1 * away, "the camera jumped " + moved + " blocks at " + t);
+                    double turn = Math.abs(net.minecraft.util.Mth.wrapDegrees(b.yaw() - a.yaw())) + Math.abs(b.pitch() - a.pitch());
+                    // looking straight down, yaw spins freely: only judge it with the view off the vertical
+                    if (Math.abs(b.pitch()) < 80) assertTrue(turn < 8, "the camera turned " + turn + " degrees at " + t);
+                }
+                previous = frame;
+            }
         }
-        // cuts, not a move: the camera jumps between them
-        for (int cut = 1; cut < cuts; cut++)
-            assertTrue(lastOfCut[cut - 1].eye().distanceTo(firstOfCut[cut].eye()) > 0.05, "a cut before " + cut);
-        // the hand is seen nearly level with the limb; the last cut looks up at him from below it
-        assertTrue(firstOfCut[0].eye().y > top.y);
-        assertTrue(firstOfCut[cuts - 1].eye().y < top.y);
     }
 
     @Test
-    void godWalksUpToGarouAcrossTheLand() {
-        var far = at(GarouAscensionScript.ARRIVE_AT + 9).walk();
-        var near = at(GarouAscensionScript.ZOOM_OUT_AT - 1).walk();
-        assertNotNull(far);
-        assertTrue(far.feet().distanceTo(STAGE.anchor()) > 85);
-        assertTrue(near.feet().distanceTo(STAGE.anchor()) < 30);
-        assertNull(at(GarouAscensionScript.ZOOM_OUT_AT).walk());
+    void theShaderDrawsTheMoonInHisSkyAtItsSize() throws java.io.IOException {
+        String shader = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/assets/onepunchcrafts/shaders/program/garou_ascension.fsh"));
+        var m = java.util.regex.Pattern.compile("const float R = ([0-9.]+);").matcher(shader);
+        assertTrue(m.find());
+        assertEquals(GarouAscensionScript.SKY_MOON_RADIUS, Double.parseDouble(m.group(1)), 0.0002);
+    }
+
+    @Test
+    void atEachHandOverBothCamerasShareTheDronesView() {
+        for (int at : new int[]{GarouAscensionScript.MOON_AT, GarouAscensionScript.ARRIVE_AT,
+                GarouAscensionScript.ZOOM_OUT_AT, GarouAscensionScript.FALL_INTO_CLOUDS_AT}) {
+            for (var panels : java.util.List.of(java.util.List.<GarouMoonPanels.Panel>of(), PANELS)) {
+                Frame frame = GarouAscensionScript.frame(STAGE, at, Float.NaN, panels, ASPECT);
+                assertEquals(0.5, frame.spaceMix(), 0.01, "dissolving at " + at);
+                // the same drone's view: looking down on the diagonal at Garou's spot
+                double drone = Math.toDegrees(GarouAscensionScript.DRONE_PITCH);
+                assertEquals(drone, frame.shot().pitch(), 3, "the world camera's angle at " + at);
+                var space = frame.space();
+                Vec3 heading = space.target().subtract(space.eye()).normalize();
+                Vec3 toSpot = GarouAscensionScript.SPACE_GAROU.subtract(space.eye()).normalize();
+                assertTrue(heading.dot(toSpot) > Math.cos(Math.toRadians(3)), "the space camera looks at the spot at " + at);
+                double below = 90 - Math.toDegrees(Math.acos(heading.dot(space.eye().normalize().scale(-1))));
+                assertEquals(drone, below, 4, "the space camera's angle at " + at);
+                assertTrue(space.eye().length() < 1.01, "close above Earth at " + at);
+            }
+        }
+    }
+
+    @Test
+    void afterGodTheCameraComesDownToGarouAndALightLeadsItBackOut() {
+        float held = GarouAscensionScript.RISE_OUT_AT - 1;
+        var down = at(held).shot();
+        // down at the drone's distance from him, at its angle
+        double distance = down.position().distanceTo(STAGE.anchor());
+        assertTrue(distance < GarouAscensionScript.DRONE_DISTANCE * 1.5, "down by him: " + distance);
+        assertEquals(Math.toDegrees(GarouAscensionScript.DRONE_PITCH), down.pitch(), 3);
+        assertEquals(1, at(GarouAscensionScript.BEAM_AT + 10).arrivalFlash(), 1e-4, "the beam out of him");
+        assertNull(at(GarouAscensionScript.BEAM_AT).walk(), "nobody walks up to him");
     }
 
     @Test
     void godComesOutOfTheMoonAcrossTheMoonBeat() {
-        assertNull(at(GarouAscensionScript.MOON_AT - 1).space(), "no space cut before the Moon");
-        var start = at(GarouAscensionScript.MOON_AT + 2).space();
-        var mid = at((GarouAscensionScript.MOON_AT + GarouAscensionScript.RISE_TO) / 2).space();
+        assertNull(at(GarouAscensionScript.MOON_AT - GarouAscensionScript.VEIL_HALF - 1).space(), "still in the world, rising");
+        var start = at(GarouAscensionScript.MATCH_END).space();
+        var mid = at((GarouAscensionScript.MATCH_END + GarouAscensionScript.RISE_TO) / 2f).space();
         var done = at(GarouAscensionScript.RISE_TO).space();
         assertNotNull(start);
-        assertEquals(0, start.emerge(), 1e-4, "nothing showing yet when the Moon first fills the frame");
-        assertTrue(mid.emerge() > 0.2 && mid.emerge() < 0.9, "partway out mid-beat");
+        assertEquals(0, start.emerge(), 1e-4, "nothing showing yet when the camera arrives");
+        assertTrue(mid.emerge() > 0.2 && mid.emerge() < 0.9, "partway out");
         assertEquals(1, done.emerge(), 1e-4, "fully out by the end of the rise");
-        assertNull(at(GarouAscensionScript.ARRIVE_AT).space(), "the panels are gone once he falls");
+        assertNull(at(GarouAscensionScript.ARRIVE_AT + GarouAscensionScript.VEIL_HALF).space(), "back on the land");
     }
 
     @Test
     void theViewPullsOutToTheUniverseThenFallsBackToTheMoon() {
-        var garou = at(GarouAscensionScript.ZOOM_OUT_AT).space();
+        var garou = at(GarouAscensionScript.ZOOM_OUT_AT - GarouAscensionScript.VEIL_HALF + 1).space();
         var galaxy = at(GarouAscensionScript.UNIVERSE_AT).space();
         var universe = at(GarouAscensionScript.WEB_AT + 10).space();
         var moon = at(GarouAscensionScript.FALL_AT - 1).space();
-        assertTrue(garou.eye().distanceTo(garou.target()) < 1, "starts in Garou's sky");
+        assertTrue(garou.eye().length() < 1.01, "starts just above Garou's spot");
         assertTrue(galaxy.eye().distanceTo(galaxy.target()) > 1.0e5, "the whole galaxy in frame");
         assertEquals(1, galaxy.galaxy(), 1e-4);
         assertTrue(universe.eye().distanceTo(universe.target()) > 1.0e9, "out where the cosmic web fills the frame");
@@ -109,7 +151,8 @@ class GarouAscensionScriptTest {
         assertTrue(moon.target().distanceTo(GarouAscensionScript.SPACE_MOON) < 1e-3, "ends on the Moon");
         assertTrue(moon.eye().distanceTo(moon.target()) < 3, "close on its face");
         assertEquals(1, at(GarouAscensionScript.MOON_TEXT_AT + 20).moonText(), 1e-4);
-        assertNull(at(GarouAscensionScript.FALL_AT).space());
+        assertNotNull(at(GarouAscensionScript.FALL_AT + 10).space(), "after him down to Earth");
+        assertNull(at(GarouAscensionScript.FALL_INTO_CLOUDS_AT + GarouAscensionScript.VEIL_HALF).space(), "onto the land");
     }
 
     @Test
@@ -121,22 +164,78 @@ class GarouAscensionScriptTest {
     }
 
     @Test
-    void theZoomOutGoesThroughEveryScaleAtASteadyPace() {
+    void amongTheGalaxiesTheZoomStartsSlowThenSpeedsUp() {
+        float span = GarouAscensionScript.WEB_AT - GarouAscensionScript.UNIVERSE_AT;
         double previous = 0;
-        int samples = 20;
-        double[] logs = new double[samples + 1];
-        for (int i = 0; i <= samples; i++) {
-            float t = GarouAscensionScript.UNIVERSE_AT + (GarouAscensionScript.WEB_AT - GarouAscensionScript.UNIVERSE_AT) * i / (float) samples;
-            var space = at(t).space();
+        double[] logs = new double[21];
+        for (int i = 0; i <= 20; i++) {
+            var space = at(GarouAscensionScript.UNIVERSE_AT + span * i / 20f).space();
             double distance = space.eye().distanceTo(space.target());
             assertTrue(distance >= previous, "the view only pulls out");
             previous = distance;
             logs[i] = Math.log10(distance);
         }
-        // groups, clusters and superclusters each get screen time: the middle runs at an even rate
-        double first = logs[8] - logs[6];
-        double second = logs[14] - logs[12];
-        assertEquals(first, second, 0.05);
+        // while the nearest galaxies appear one by one it barely moves; later it covers far more
+        assertTrue(logs[4] - logs[2] < 0.5 * (logs[12] - logs[10]), "slow first, faster later");
+        // and the speed never jumps
+        for (int i = 2; i <= 20; i++) {
+            double before = logs[i - 1] - logs[i - 2];
+            double after = logs[i] - logs[i - 1];
+            assertTrue(Math.abs(after - before) < 0.25, "no jump in speed at step " + i);
+        }
+    }
+
+    @Test
+    void theFlightOutPassesCloseByEachOuterPlanet() {
+        for (int i = 0; i < GarouAscensionScript.PLANET_PASS_AT.length; i++) {
+            int planet = i + 2;
+            var space = at(GarouAscensionScript.PLANET_PASS_AT[i]).space();
+            double distance = space.eye().distanceTo(GarouAscensionScript.planetAt(planet));
+            double radius = GarouAscensionScript.PLANET_RADIUS[planet];
+            assertTrue(distance < radius * 10 && distance > radius * 2, "beside planet " + planet + ": " + distance);
+        }
+        // and ends above it all, the Sun in sight
+        var overview = at(GarouAscensionScript.SOLAR_OVERVIEW_AT - 0.01f).space();
+        assertTrue(overview.eye().distanceTo(GarouAscensionScript.SPACE_SUN) > 25000);
+    }
+
+    @Test
+    void theShaderDrawsThePlanetsWhereTheFlightGoes() throws java.io.IOException {
+        String shader = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/resources/assets/onepunchcrafts/shaders/program/garou_ascension.fsh"));
+        assertArrayEquals(GarouAscensionScript.PLANET_ORBIT, floats(shader, "orbit[7]"), 1e-6);
+        assertArrayEquals(GarouAscensionScript.PLANET_PHASE, floats(shader, "phase[7]"), 1e-6);
+        assertArrayEquals(GarouAscensionScript.PLANET_RADIUS, floats(shader, "radius[7]"), 1e-6);
+    }
+
+    /** The numbers of a `float name = float[7](...)` array in the shader. */
+    private static double[] floats(String shader, String name) {
+        int start = shader.indexOf("float " + name + " = float[7](");
+        assertTrue(start >= 0, name + " not found in the shader");
+        String list = shader.substring(shader.indexOf('(', start) + 1, shader.indexOf(')', start));
+        return java.util.Arrays.stream(list.split(",")).mapToDouble(v -> Double.parseDouble(v.trim())).toArray();
+    }
+
+    @Test
+    void theCameraLeavesThePlanetForTheMoon() {
+        // risen off the planet, about to set off for the Moon
+        var space = onPanels(GarouAscensionScript.DEPART_TO).space();
+        Vec3 ahead = space.target().subtract(space.eye()).normalize();
+        Vec3 toMoon = GarouAscensionScript.SPACE_MOON.subtract(space.eye()).normalize();
+        double off = Math.toDegrees(Math.acos(Math.min(1, ahead.dot(toMoon))));
+        assertTrue(off < 5, "looking at the Moon: " + off + " degrees off, eye " + space.eye());
+
+    }
+
+    @Test
+    void godsLightLeadsTheCameraDownToEarth() {
+        var early = at(GarouAscensionScript.PANEL_OUT_END + 4).streak();
+        var late = at(GarouAscensionScript.ARRIVE_AT - 1).streak();
+        assertNotNull(early);
+        assertTrue(early.god());
+        assertTrue(early.head() < 0.1 && late.head() > 0.95, "from the Moon down to Earth");
+        var camera = at(GarouAscensionScript.ARRIVE_AT - 1).space();
+        assertTrue(camera.eye().length() < 1.6, "right behind it, into the clouds over Earth");
     }
 
     @Test
@@ -217,7 +316,7 @@ class GarouAscensionScriptTest {
     /** The world direction through screen point (sx, sy) of a space shot, y up. */
     private static Vec3 worldRay(GarouAscensionScript.Space space, double sx, double sy) {
         Vec3 ahead = space.target().subtract(space.eye()).normalize();
-        Vec3 right = ahead.cross(new Vec3(0, 1, 0)).normalize();
+        Vec3 right = ahead.cross(space.up()).normalize();
         Vec3 up = right.cross(ahead);
         double tan = Math.tan(Math.toRadians(space.fov()) / 2);
         return ahead.add(right.scale((2 * sx - 1) * tan * ASPECT)).add(up.scale((2 * sy - 1) * tan)).normalize();
@@ -253,18 +352,47 @@ class GarouAscensionScriptTest {
     }
 
     @Test
-    void theDissolveAndTheCutsComeOnTime() {
+    void thePanelsDissolveOneIntoTheNextWithTheMoonHeldInPlace() {
         assertNull(onPanels(GarouAscensionScript.MOON_AT - 1).panel(), "still in Garou's sky");
         assertEquals(0, onPanels(GarouAscensionScript.MOON_AT + 1).panel().mix(), 1e-6, "the 3D Moon first");
         assertEquals(1, onPanels(GarouAscensionScript.MATCH_AT).panel().grade(), 1e-4, "colours turned by the match");
-        assertEquals(0, onPanels(GarouAscensionScript.MATCH_AT).panel().mix(), 1e-6);
         assertEquals(1, onPanels(GarouAscensionScript.MATCH_END).panel().mix(), 1e-6, "the panel has taken over");
-        for (int i = 0; i < 4; i++) {
+        for (int i = 1; i < 4; i++) {
             float at = GarouAscensionScript.PANEL_AT[i];
-            assertEquals(i, onPanels(at + 0.5f).panel().index(), "panel " + (i + 1) + " on its cut");
+            var shot = onPanels(at + 1).panel();
+            assertEquals(i - 1, shot.index());
+            assertEquals(i, shot.next(), "panel " + (i + 1) + " dissolving in");
+            // the two Moons in the same place on screen, the same size
+            double[] a = GarouAscensionScript.moonOnScreen(PANELS.get(i - 1),
+                    new GarouAscensionScript.PanelView(shot.centreX(), shot.centreY(), shot.height()), ASPECT);
+            double[] b = GarouAscensionScript.moonOnScreen(PANELS.get(i),
+                    new GarouAscensionScript.PanelView(shot.nextCentreX(), shot.nextCentreY(), shot.nextHeight()), ASPECT);
+            for (int k = 0; k < 3; k++) assertEquals(a[k], b[k], Math.abs(a[k]) * 0.01 + 1e-3, "panel " + (i + 1) + " Moon " + k);
+            assertEquals(i, onPanels(at + GarouAscensionScript.PANEL_BLEND + 0.5f).panel().index());
         }
-        assertEquals(3, onPanels(GarouAscensionScript.ARRIVE_AT - 1).panel().index());
+        assertEquals(0, onPanels(GarouAscensionScript.PANEL_OUT_END).panel().mix(), 1e-6, "back to the 3D Moon");
         assertNull(onPanels(GarouAscensionScript.ARRIVE_AT).panel(), "on to Earth");
+    }
+
+    @Test
+    void outOfThePanelsThe3DMoonSitsWhereTheLastOneDrawsIt() {
+        Frame frame = onPanels(GarouAscensionScript.PANEL_OUT_AT + 1);
+        GarouAscensionScript.Space space = frame.space();
+        GarouAscensionScript.PanelShot shot = frame.panel();
+        GarouMoonPanels.Panel last = PANELS.get(3);
+        Vec3 toMoon = GarouAscensionScript.SPACE_MOON.subtract(space.eye());
+        double silhouette = Math.asin(GarouAscensionScript.SPACE_MOON_RADIUS / toMoon.length());
+        double a = last.aspect();
+        double r = last.moonRadius() * a;
+        // the top half of the drawn Moon's outline
+        for (double angle = 0.3; angle <= Math.PI - 0.3; angle += 0.3) {
+            double x = last.moonX() + Math.cos(angle) * r / a;
+            double y = last.moonY() - Math.sin(angle) * r;
+            double[] screen = panelToScreen(shot, last, x, y);
+            Vec3 ray = worldRay(space, screen[0], screen[1]);
+            double seen = Math.acos(Math.min(1, ray.dot(toMoon.normalize())));
+            assertEquals(silhouette, seen, Math.toRadians(0.3), "the limb at " + angle);
+        }
     }
 
     @Test
@@ -280,12 +408,9 @@ class GarouAscensionScriptTest {
     }
 
     @Test
-    void theApproachStartsWithTheMoonInTheMiddleAndFarAway() {
+    void theApproachStartsFarAway() {
         GarouAscensionScript.Space start = onPanels(GarouAscensionScript.MOON_AT).space();
         GarouAscensionScript.Space match = onPanels(GarouAscensionScript.MATCH_AT).space();
-        Vec3 toMoon = GarouAscensionScript.SPACE_MOON.subtract(start.eye()).normalize();
-        Vec3 ahead = start.target().subtract(start.eye()).normalize();
-        assertTrue(toMoon.dot(ahead) > 0.9999, "centred");
         assertTrue(start.eye().distanceTo(GarouAscensionScript.SPACE_MOON) > 7 * match.eye().distanceTo(GarouAscensionScript.SPACE_MOON));
     }
 

@@ -1,0 +1,43 @@
+{
+  "targets": [
+    "swap",
+    {
+      "name": "half",
+      "width": 1,
+      "height": 1
+    }
+  ],
+  "passes": [
+    {
+      "name": "onepunchcrafts:nuclear_blast_volume",
+      "intarget": "minecraft:main",
+      "outtarget": "half",
+      "auxtargets": [
+        {
+          "name": "DepthSampler",
+          "id": "minecraft:main:depth"
+        }
+      ]
+    },
+    {
+      "name": "onepunchcrafts:nuclear_blast_composite",
+      "intarget": "minecraft:main",
+      "outtarget": "swap",
+      "auxtargets": [
+        {
+          "name": "DepthSampler",
+          "id": "minecraft:main:depth"
+        },
+        {
+          "name": "VolumeSampler",
+          "id": "half"
+        }
+      ]
+    },
+    {
+      "name": "blit",
+      "intarget": "swap",
+      "outtarget": "minecraft:main"
+    }
+  ]
+}

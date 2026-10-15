@@ -71,5 +71,11 @@ public class OneDamageProvider extends TagsProvider<DamageType> {
         this.tag(DamageTypeTags.AVOIDS_GUARDIAN_THORNS).add(csrc);
         this.tag(DamageTypeTags.ALWAYS_HURTS_ENDER_DRAGONS).add(csrc);
         this.tag(DEDamage.Tags.CHAOTIC).add(csrc);
+
+        // Radiation works from inside the body: armor, shields and enchantments do not stop it.
+        ResourceKey<DamageType> radiation = DamagesRegistry.RADIATION;
+        this.tag(DamageTypeTags.BYPASSES_ARMOR).add(radiation);
+        this.tag(DamageTypeTags.BYPASSES_SHIELD).add(radiation);
+        this.tag(DamageTypeTags.BYPASSES_ENCHANTMENTS).add(radiation);
     }
 }

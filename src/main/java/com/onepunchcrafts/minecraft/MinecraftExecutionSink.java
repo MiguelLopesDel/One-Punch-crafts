@@ -40,6 +40,8 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.level.ClipContext;
 
+import com.onepunchcrafts.common.nuclear.NuclearBlast;
+
 import java.util.UUID;
 
 /** Executes pure Timeline commands against Minecraft at the environment Seam. */
@@ -285,9 +287,19 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
             return;
         }
         if (cue.equals(GarouContent.CUE_NUCLEAR)) {
+            if (!state().tags().contains(GarouContent.TAG_COSMIC)) {
+                actor.displayClientMessage(net.minecraft.network.chat.Component.translatable("technique.garou.requires_cosmic"), true);
+                return;
+            }
+            NuclearBlast.arm(actor);
             GarouAnimation.play(actor, "garou_nuclear_fission", 16);
-            GarouVfxPacket.broadcast(actor.serverLevel(), new GarouVfxPacket(actor.getId(), actor.getEyePosition(),
-                    actor.getLookAngle(), 1.0f, GarouVfxPacket.NUCLEAR_CHARGE, 16));
+            // gathered at the fist: at the eye, the caster's own camera sat inside it
+            GarouVfxPacket.broadcast(actor.serverLevel(), new GarouVfxPacket(actor.getId(),
+                    garouStrikeAnchor(GarouContent.NUCLEAR_STRIKE), actor.getLookAngle(), 1.0f, GarouVfxPacket.NUCLEAR_CHARGE, 16));
+            return;
+        }
+        if (cue.equals(GarouContent.CUE_NUCLEAR_DETONATE)) {
+            if (NuclearBlast.disarm(actor)) NuclearBlast.detonate(actor, nuclearCentre(emission), this::nuclearHit);
             return;
         }
         if (cue.equals(GarouContent.CUE_NUCLEAR_GRAVITY)) {
@@ -459,6 +471,31 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
         if (state().tags().contains(GarouContent.TAG_COSMIC)) return adapted ? (saitamaMode ? 4.0 : 3.5) : (saitamaMode ? 3.4 : 3.0);
         if (state().tags().contains(GarouContent.TAG_MONSTER)) return adapted ? 2.1 : 1.8;
         return adapted ? (saitamaMode ? 1.55 : 1.35) : (saitamaMode ? 1.2 : 1.0);
+    }
+
+    /**
+     * How far Z can send the blast: far enough to watch the mushroom from outside it (it is some
+     * 300 blocks across), near enough that the aim stays in loaded chunks.
+     */
+    public static final double NUCLEAR_REACH = 160;
+
+    /** Ground zero: the creature punched or aimed at, else the block aimed at, else open air ahead. */
+    private Vec3 nuclearCentre(AbilityBook.Emission emission) {
+        LivingEntity target = living(emission.primaryTarget());
+        if (target != null && target.isAlive() && target.distanceTo(actor) < NUCLEAR_REACH + 16)
+            return target.getBoundingBox().getCenter();
+        Vec3 eye = actor.getEyePosition();
+        Vec3 end = eye.add(actor.getLookAngle().scale(NUCLEAR_REACH));
+        var hit = actor.serverLevel().clip(new ClipContext(eye, end, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, actor));
+        return hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK ? hit.getLocation() : end;
+    }
+
+    /** The Nuclear Fission strike scaled by the blast's falloff, without the per-target impact picture (the blast is the picture). */
+    private void nuclearHit(LivingEntity target, double share) {
+        var damage = OnePunchRuntime.REGISTRIES.strikes.require(GarouContent.NUCLEAR_STRIKE).damage();
+        damage = damage.withAmount(damage.amount() * share);
+        MinecraftDamageAdapter adapter = new MinecraftDamageAdapter(actor, target);
+        OnePunchRuntime.DAMAGE.execute(new DamageContext(actor.getStringUUID(), adapter, damage), adapter);
     }
 
     private void garouImpact(LivingEntity target, Id strikeId) {

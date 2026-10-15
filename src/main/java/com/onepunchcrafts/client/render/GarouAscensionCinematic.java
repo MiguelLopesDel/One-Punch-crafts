@@ -202,24 +202,23 @@ public final class GarouAscensionCinematic {
     private static void playSounds(Minecraft minecraft, Run run, int tick) {
         for (int t = run.lastSoundTick + 1; t <= tick; t++) {
             if (!Float.isNaN(run.releasedAt) && t >= run.releasedAt) break;
-            // his footsteps, while God walks to him
-            if (t > GarouAscensionScript.ARRIVE_AT + 10 && t < GarouAscensionScript.ZOOM_OUT_AT && (t - GarouAscensionScript.ARRIVE_AT) % 15 == 0)
-                play(minecraft, run, SoundEvents.WARDEN_STEP, 1.0f, 0.4f);
             // a chime for every ring of galaxies the lines of light reach, coming faster and faster
             if (t > GarouAscensionScript.WEB_AT && t < GarouAscensionScript.ZOOM_IN_AT
                     && (int) GarouAscensionScript.webReach(t) > (int) GarouAscensionScript.webReach(t - 1))
                 play(minecraft, run, SoundEvents.AMETHYST_BLOCK_CHIME, 0.7f, 0.6f + GarouAscensionScript.webReach(t) * 0.04f);
-            // a page turning at each cut between the chapter's panels
-            if (run.presented && GarouMoonPanels.present()) {
-                for (int i = 1; i < Math.min(GarouAscensionScript.PANEL_AT.length, GarouMoonPanels.panels().size()); i++)
-                    if (t == GarouAscensionScript.PANEL_AT[i]) play(minecraft, run, SoundEvents.BOOK_PAGE_TURN, 1.0f, 0.8f);
-            }
+            // the rush of air through the clouds at each pass between the world and space
+            for (int pass : new int[]{GarouAscensionScript.MOON_AT, GarouAscensionScript.ARRIVE_AT,
+                    GarouAscensionScript.ZOOM_OUT_AT, GarouAscensionScript.FALL_INTO_CLOUDS_AT})
+                if (t == pass - 8) play(minecraft, run, SoundEvents.ELYTRA_FLYING, 0.8f, 0.8f);
+            // a rush of air past each planet on the way out
+            for (int pass : GarouAscensionScript.PLANET_PASS_AT)
+                if (t == pass - 3) play(minecraft, run, SoundEvents.ELYTRA_FLYING, 0.5f, 1.4f);
             switch (t) {
                 case 0, 22, 40 -> play(minecraft, run, SoundEvents.WARDEN_HEARTBEAT, 1.0f, 0.6f);
                 case GarouAscensionScript.TYPHOON_AT -> play(minecraft, run, SoundEvents.ELYTRA_FLYING, 1.0f, 0.5f);
                 case GarouAscensionScript.MOON_AT -> play(minecraft, run, SoundEvents.BEACON_ACTIVATE, 1.0f, 0.5f);
                 case GarouAscensionScript.POINT_AT -> play(minecraft, run, SoundEvents.WARDEN_ROAR, 0.6f, 0.45f);
-                case GarouAscensionScript.ARRIVE_AT -> play(minecraft, run, SoundEvents.LIGHTNING_BOLT_THUNDER, 1.0f, 0.6f);
+                case GarouAscensionScript.BEAM_AT -> play(minecraft, run, SoundEvents.LIGHTNING_BOLT_THUNDER, 1.0f, 0.6f);
                 case GarouAscensionScript.ZOOM_OUT_AT -> play(minecraft, run, SoundEvents.END_PORTAL_SPAWN, 0.8f, 0.5f);
                 case GarouAscensionScript.UNIVERSE_AT -> play(minecraft, run, SoundEvents.BEACON_AMBIENT, 1.0f, 0.5f);
                 case GarouAscensionScript.WEB_AT -> play(minecraft, run, SoundEvents.AMETHYST_BLOCK_RESONATE, 1.0f, 0.6f);

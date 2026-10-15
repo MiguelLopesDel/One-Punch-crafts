@@ -166,6 +166,11 @@ public class NetworkRegister {
                 .decoder(GarouAscensionSkipIntentPacket::new)
                 .consumerMainThread(GarouAscensionSkipIntentPacket::handle)
                 .add();
+        INSTANCE.messageBuilder(NuclearBlastPacket.class, ++id, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(NuclearBlastPacket::encode)
+                .decoder(NuclearBlastPacket::new)
+                .consumerMainThread(NuclearBlastPacket::handle)
+                .add();
     }
 
     public static void sendToServer(Object msg) {

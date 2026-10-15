@@ -53,6 +53,8 @@
   "death.attack.serious_punch_second_damage": "Talvez tenha sido sem querer",
   "death.attack.csrc_damage": "%1$s foi desintegrado pela estrela em colapso de %2$s",
   "death.attack.csrc_damage.item": "%1$s foi desintegrado pela estrela em colapso de %2$s usando %3$s",
+  "death.attack.radiation": "%1$s morreu de radiação",
+  "death.attack.radiation.player": "%1$s morreu da radiação da explosão de %2$s",
 
   "skill.boros.no_energy": "§c§lSem Energia Vital!",
   "skill.boros.insufficient_energy": "§e§lEnergia Insuficiente!",
@@ -100,7 +102,7 @@
   "gui.onepunchcrafts.csrc_options.voice.english": "Inglês",
   "gui.onepunchcrafts.csrc_options.voice.portuguese": "Português",
   "gui.onepunchcrafts.garou_ascension.skip": "[%s] Pular",
-  "gui.onepunchcrafts.garou_ascension.moon_watches": "A LUA OBSERVA",
+  "gui.onepunchcrafts.garou_ascension.moon_watches": "月が見ている",
   "gui.onepunchcrafts.garou_ascension.title_sub": "覚醒 — Despertar",
   "gui.onepunchcrafts.csrc_options.voice_volume": "Volume da voz: %1$s%%",
   "gui.onepunchcrafts.csrc_options.music_volume": "Volume da trilha: %1$s%%",
@@ -151,6 +153,8 @@
   "technique.garou.opponent_mode.active": "Copiar/encerrar postura do alvo",
   "technique.garou.gravity_knuckle": "Gravity Knuckle",
   "technique.garou.nuclear_fission": "Punho de Fissão Nuclear",
+  "technique.garou.nuclear_fission.primary": "Detona na criatura atingida",
+  "technique.garou.nuclear_fission.active": "Detona onde você mira",
   "technique.garou.nuclear_gravity_knuckle": "Nuclear Fission Gravity Knuckle",
   "technique.garou.portal_strike": "Portal Strike",
   "technique.garou.portal_combo": "Portal Combo",
@@ -165,5 +169,6 @@
   "gui.onepunchcrafts.vfx_options.saitama_profile.original": "Original",
   "gui.onepunchcrafts.vfx_options.saitama_profile.new": "Novo",
   "subtitles.onepunchcrafts.csrc_shout": "Boros ruge seu golpe final",
-  "subtitles.onepunchcrafts.csrc_charge": "O coração de Boros dispara"
+  "subtitles.onepunchcrafts.csrc_charge": "O coração de Boros dispara",
+  "effect.onepunchcrafts.radiation": "Radiação"
 }

@@ -23,6 +23,7 @@ out
 !.env.example
 
 # local runtime data
+/logs/
 eclipse
 /run/
 /run-data/

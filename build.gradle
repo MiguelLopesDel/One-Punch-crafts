@@ -312,3 +312,47 @@ tasks.withType(JavaCompile).configureEach {
 tasks.named('test', Test).configure {
     useJUnitPlatform()
 }
+
+// Garou's ascension shader is one source, garou_ascension.fsh, run as four programs, one per kind of
+// scene, each keeping only its scene's code (see the top of the shader). This writes them, and their
+// program JSON, next to the source in the built resources.
+def ascensionShaderDir = file('src/main/resources/assets/onepunchcrafts/shaders/program')
+def ascensionGeneratedDir = layout.buildDirectory.dir('generated/ascension-shaders')
+tasks.register('generateAscensionShaders') {
+    description = "Writes the per-scene programs of Garou's ascension shader"
+    inputs.files(new File(ascensionShaderDir, 'garou_ascension.fsh'), new File(ascensionShaderDir, 'garou_ascension.json'))
+    outputs.dir(ascensionGeneratedDir)
+    doLast {
+        def out = ascensionGeneratedDir.get().dir('assets/onepunchcrafts/shaders/program').asFile
+        out.mkdirs()
+        def source = new File(ascensionShaderDir, 'garou_ascension.fsh').getText('UTF-8')
+        def program = new File(ascensionShaderDir, 'garou_ascension.json').getText('UTF-8')
+        ['world', 'dissolve', 'space', 'universe'].each { scene ->
+            def define = '#define ASCENSION_' + scene.toUpperCase()
+            new File(out, "garou_ascension_${scene}.fsh").setText(source.replaceFirst('#version 330 core', "#version 330 core\n${define}"), 'UTF-8')
+            new File(out, "garou_ascension_${scene}.json").setText(
+                    program.replace('"onepunchcrafts:garou_ascension"', "\"onepunchcrafts:garou_ascension_${scene}\""), 'UTF-8')
+        }
+    }
+}
+sourceSets.main.resources.srcDir(ascensionGeneratedDir)
+tasks.named('processResources') { dependsOn 'generateAscensionShaders' }
+
+// The ascension cinematic, frame by frame, for the browser preview (tools/cinematic-preview/build.py).
+tasks.register('dumpAscensionFrames', JavaExec) {
+    description = "Writes Garou's ascension cinematic, frame by frame, for the browser preview"
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.onepunchcrafts.client.render.GarouAscensionFrameDump'
+    args = [file('build/cinematic-preview/frames.json').path,
+            project.findProperty('stageAnchor') ?: '0.5,2,0.5',
+            file('run/resourcepacks/GarouAscensionDev/assets/onepunchcrafts/garou_ascension/god_moon_panels.json').path]
+}
+
+tasks.register('dumpNuclearTimeline', JavaExec) {
+    description = "Writes the nuclear blast's timeline, as the game computes it, for the browser preview"
+    dependsOn 'testClasses'
+    classpath = sourceSets.test.runtimeClasspath
+    mainClass = 'com.onepunchcrafts.client.render.NuclearBlastTimelineDump'
+    args = [file('build/nuclear-preview/timeline.json').path, project.findProperty('craterRadius') ?: '200']
+}

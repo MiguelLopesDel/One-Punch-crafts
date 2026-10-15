@@ -1,5 +1,30 @@
 #version 330 core
 
+// One source, four programs. The build (Gradle's generateAscensionShaders, and the preview's build.py)
+// writes a copy of this file per scene with one of these defined, and the game runs only the program
+// the frame needs: each keeps only the code its scene uses, so the GPU can run it wide (one program
+// with every scene in it was too big for that, and every pixel paid for it). Without any of them
+// defined, as here, it is all of them, the reference.
+//   ASCENSION_WORLD     the land: Garou, the typhoon, the beam, the fall, the Sun and the Moon in his hand
+//   ASCENSION_DISSOLVE  the hand-overs between the land and space: both, without the far universe
+//   ASCENSION_SPACE     the Moon, the panels, the solar system and our galaxy
+//   ASCENSION_UNIVERSE  space with the other galaxies and the lines of light between them
+#if !defined(ASCENSION_WORLD) && !defined(ASCENSION_DISSOLVE) && !defined(ASCENSION_SPACE) && !defined(ASCENSION_UNIVERSE)
+#define ASCENSION_WORLD
+#define ASCENSION_DISSOLVE
+#define ASCENSION_SPACE
+#define ASCENSION_UNIVERSE
+#endif
+#if defined(ASCENSION_WORLD) || defined(ASCENSION_DISSOLVE)
+#define DRAWS_WORLD
+#endif
+#if defined(ASCENSION_SPACE) || defined(ASCENSION_UNIVERSE) || defined(ASCENSION_DISSOLVE)
+#define DRAWS_SPACE
+#endif
+#if defined(ASCENSION_UNIVERSE)
+#define DRAWS_UNIVERSE
+#endif
+
 // Garou's cosmic ascension, drawn over the finished frame.
 //
 // Two stages share this pass.
@@ -56,10 +81,11 @@ uniform float Invert;     // 0..1 negative impact frame
 uniform float Seed;
 uniform float iTime;
 
-uniform float SpaceMix;   // 1 while the space cut replaces the world
+uniform float SpaceMix;   // how much of the picture is space: 0 the world, 1 space, between them a dissolve
 uniform vec3 SpaceEye;
 uniform vec3 SpaceTarget;
 uniform float SpaceFov;   // vertical, degrees
+uniform vec3 SpaceUp;     // the camera's up (the world's, except lifting off the planet)
 uniform vec3 SpaceGod;
 uniform float SpaceGodScale;
 uniform vec3 SpaceMoon;
@@ -67,9 +93,21 @@ uniform float SpaceMoonRadius;
 uniform float SpacePoint;     // 0..1 God's arm rising to point at Garou from the Moon
 uniform float PanelMix;       // 0..1 the dissolve from the 3D Moon into the chapter's panel
 uniform float PanelGrade;     // 0..1 the 3D Moon and sky taking on the first panel's colours
+uniform float PanelLight;     // 1 while the space camera flies in on the Moon toward the panels: lit as in Garou's sky
 uniform vec4 PanelRect;       // the panel on screen, in the stacked texture: u, v, width, height
 uniform vec4 PanelCam;        // the 2D camera on it: centre x, y (fractions, y down), height, panel aspect
-uniform vec4 PanelMoon;       // the first panel's Moon: x, y (fractions), radius (of its width); its aspect
+uniform vec4 PanelMoon;       // the graded panel's Moon: x, y (fractions), radius (of its width); its aspect
+uniform vec4 PanelRect2;      // the panel dissolving in over it, and its own 2D camera
+uniform vec4 PanelCam2;
+uniform float PanelBlend;     // 0..1 how far that dissolve has gone
+uniform vec4 PanelGradeRect;  // the panel whose colours the 3D Moon and sky take on
+uniform float CloudVeil;      // 0..1 the bank of cloud the camera passes through between the world and space
+uniform float VeilRise;       // 1 rising through it, -1 coming down
+uniform vec3 StreakFrom;      // a streak of light across space: God's light down from the Moon, or Garou's fall
+uniform vec3 StreakTo;
+uniform float StreakHead;     // 0..1 how far along its head is
+uniform float StreakGod;      // 1 God's light (white-blue), 0 Garou (violet)
+uniform float StreakVisible;
 uniform float MoonSky;        // 0..1 the deep blue sky behind the Moon while the presence comes out of it
 uniform float SpaceUniverse;  // 0..1 the other galaxies appearing around ours
 uniform float SpaceWeb;       // 0..1 the lines of light joining them, accelerating
@@ -299,44 +337,35 @@ vec3 ascensionPalette(float x) {
 }
 
 /**
- * The presence as a column of light standing on `base`, `height` tall, swaying with `sway`
- * (its stride). Positions are relative to the ray origin `ro`; hidden beyond tMax.
- * `point` (0..1) sends a thread of light from its heart along `pointAt`. Colour and coverage.
+ * The presence as a beam of light standing on `base`, `height` tall: straight and even, a white core
+ * inside a blue-violet sheath, light running up it in long soft streaks, brightest at the ground and
+ * fading into the sky at the top. It walks without swaying (`sway`, its stride, is not used for the
+ * shape). Positions are relative to the ray origin `ro`; hidden beyond tMax. `point` (0..1) sends a
+ * thread of light from it along `pointAt`. Colour and coverage.
  */
 vec4 presenceLight(vec3 ro, vec3 rd, vec3 base, float height, float sway, float pix, float tMax,
                    float point, vec3 pointAt) {
-    vec3 lean = vec3(sin(sway * TAU) * 0.035 * height, 0.0, 0.0);
     vec3 foot = base - ro;
-    vec3 top = foot + vec3(0.0, height, 0.0) + lean;
+    vec3 top = foot + vec3(0.0, height, 0.0);
     float tRay;
     float d = raySegment(rd, foot, top, tRay);
     if (tRay <= 0.0 || tRay > tMax) return vec4(0.0);
     float h = saturate((rd.y * tRay - foot.y) / height);
-    // narrow at the foot, broad where shoulders would be, rounded off at the top
-    float width = height * (0.035 + 0.075 * smoothstep(0.0, 0.72, h) - 0.07 * smoothstep(0.86, 1.0, h));
-    width = max(width, tRay * pix * 1.5);
-    float body = exp(-sqr(d / width) * 1.6);
-    float halo = exp(-d / (width * 3.5)) * 0.3;
-    float bands = 0.75 + 0.25 * sin(h * 38.0 - iTime * 3.2 + d / width * 2.0);
-    // its heart, white, where a chest would be
-    float heart = exp(-sqr((h - 0.7) / 0.045)) * exp(-d / (width * 0.45));
-    vec3 col = ascensionPalette(h) * (body * 1.3 * bands + halo) + vec3(1.0) * heart * 2.2;
-    float coverage = saturate(body * 1.3 + halo + heart);
-    // motes drifting up off it
-    float mote = 0.0;
-    for (int i = 0; i < 6; i++) {
-        float fi = float(i);
-        float rise = fract(iTime * 0.12 + hash12(vec2(fi, 3.1)));
-        vec3 m = foot + lean * rise + vec3((hash12(vec2(fi, 7.7)) - 0.5) * width * 4.0, height * rise,
-                                           (hash12(vec2(fi, 9.3)) - 0.5) * width * 4.0);
-        mote += pointGlow(rd, m, pix, 1.0) * (1.0 - rise);
-    }
-    col += vec3(1.0, 0.85, 1.0) * mote * 0.6;
-    // pointing: a thread of light from its heart out toward whoever it means
+    float width = max(height * 0.045, tRay * pix * 1.5);
+    float core = exp(-sqr(d / (width * 0.3)));
+    float sheath = exp(-sqr(d / width) * 1.4);
+    float halo = exp(-d / (width * 4.0)) * 0.22;
+    // streaks running up the beam, long along it and soft across, so it never bulges
+    float flow = 0.82 + 0.18 * valueNoise(vec3(d / width * 1.5, h * 6.0 - iTime * 1.5, 1.7));
+    float fade = smoothstep(1.0, 0.72, h) * (0.85 + 0.15 * smoothstep(0.2, 0.0, h));
+    vec3 tint = mix(vec3(0.45, 0.58, 1.0), vec3(0.72, 0.52, 1.0), h);
+    vec3 col = (vec3(1.0) * core * 1.6 + tint * (sheath * flow * 1.1 + halo)) * fade;
+    float coverage = saturate((core + sheath + halo) * fade);
+    // pointing: a thread of light from high on the beam out toward whoever it means
     if (point > 0.001) {
-        vec3 heartPos = foot + vec3(0.0, height * 0.7, 0.0) + lean * 0.7;
+        vec3 from = foot + vec3(0.0, height * 0.7, 0.0);
         float tp;
-        float dp = raySegment(rd, heartPos, heartPos + pointAt * height * 0.55 * point, tp);
+        float dp = raySegment(rd, from, from + pointAt * height * 0.55 * point, tp);
         float wp = max(width * 0.12, tp * pix);
         float thread = exp(-dp / wp) * 1.6 + exp(-dp / (wp * 6.0)) * 0.3;
         col += vec3(1.0, 0.9, 1.0) * thread * step(tp, tMax);
@@ -450,10 +479,30 @@ vec3 moonSurface(vec3 m, vec3 sun, float footprint) {
 }
 
 /** The real Moon, large in Garou's sky. */
+/**
+ * The Moon's light in its own map frame (x toward the viewer, y north, z to the viewer's left) when
+ * seen from Earth: from the front, a little up and to the left. Garou's sky draws it so, and the
+ * space camera keeps it while it flies in, so the hand-over between them does not show.
+ */
+const vec3 SKY_MOON_LIGHT = vec3(0.88, 0.3, 0.35) / 0.99343;
+
+/**
+ * A world direction in the Moon's map frame. The Moon keeps its near side to Earth: that face looks
+ * back along the level line from Earth to it, north up.
+ */
+vec3 toLunar(vec3 v) {
+    vec3 ahead = normalize(vec3(SpaceMoon.x, 0.0, SpaceMoon.z));
+    vec3 right = normalize(cross(ahead, UP));
+    return vec3(dot(v, -ahead), dot(v, UP), -dot(v, right));
+}
+
 vec4 skyMoon(vec3 rd, float pix) {
-    const float R = 0.06;
-    vec3 t1, t2;
-    basis(MoonDir, t1, t2);
+    // GarouAscensionScript.SKY_MOON_RADIUS: the space Moon's size from where the camera takes over
+    const float R = 0.0241;
+    // the disc's axes along the screen's (he looks straight at it, level): the same face and light
+    // the space camera picks up when it takes over (toLunar, SKY_MOON_LIGHT)
+    vec3 t1 = normalize(cross(MoonDir, UP));
+    vec3 t2 = cross(t1, MoonDir);
     vec2 q = vec2(dot(rd, t1), dot(rd, t2)) / R;
     float r2 = dot(q, q);
     float facing = step(0.0, dot(rd, MoonDir));
@@ -462,8 +511,7 @@ vec4 skyMoon(vec3 rd, float pix) {
     vec3 n = vec3(q, sqrt(1.0 - r2));
     // the near side of the real map faces us: longitude 0 at the disc's centre
     vec3 lunar = normalize(vec3(n.z, n.y, -n.x));
-    vec3 sun = normalize(vec3(-0.35, 0.3, 0.88));
-    return vec4(moonSurface(lunar, normalize(vec3(sun.z, sun.y, -sun.x)), pix / R), 1.0);
+    return vec4(moonSurface(lunar, SKY_MOON_LIGHT, pix / R), 1.0);
 }
 
 // ---------------------------------------------------------------- the Sun and the Moon in his hand
@@ -486,7 +534,9 @@ vec4 drawGifts(vec3 rd, float sceneT, float pix, out vec3 light) {
             tBest = ts;
             vec3 n = normalize(rd * ts - GiftSunRel);
             float limb = saturate(dot(n, -rd));
-            float boil = fbm(n * 9.0 + vec3(0.0, iTime * 0.4, 0.0));
+            // two octaves: at the size it is held, more would not show
+            vec3 q = n * 9.0 + vec3(0.0, iTime * 0.4, 0.0);
+            float boil = valueNoise(q) * 0.65 + valueNoise(q * 2.03 + 3.7) * 0.35;
             vec3 c = mix(vec3(1.0, 0.45, 0.12), vec3(1.0, 0.92, 0.6), boil) * (0.55 + 0.75 * limb) * 1.6;
             surface = vec4(c, 1.0);
         }
@@ -494,7 +544,8 @@ vec4 drawGifts(vec3 rd, float sceneT, float pix, out vec3 light) {
         if (tm > 0.0 && tm < tBest) {
             tBest = tm;
             vec3 n = normalize(rd * tm - GiftMoonRel);
-            vec3 c = moonSurface(n, normalize(GiftSunRel - GiftMoonRel), pix * tm / r);
+            // (the map's own detail is all that shows at this size: no procedural craters under it)
+            vec3 c = moonSurface(n, normalize(GiftSunRel - GiftMoonRel), max(pix * tm / r, PI / 1024.0));
             surface = vec4(c, 1.0);
         }
         // the Sun's corona, and its light
@@ -537,49 +588,71 @@ vec3 columnOfLight(vec3 rd, float sceneT, float pix, vec3 base, vec3 top, float 
  * The typhoon: a funnel of wind standing on Garou, narrow at the ground and opening up to the
  * clouds, its walls of torn cloud wheeling round him. While Typhoon rises the funnel's foot
  * comes down out of the sky; from where he lies he looks up its throat at the Moon.
- * Colour and coverage, raymarched through the walls.
+ *
+ * The walls are a surface of revolution: the ray's crossings of it are found with cheap steps (no
+ * noise), refined, and only there, at most twice per pixel, is the cloud's swirl worked out. Colour
+ * and coverage.
  */
+float typhoonRadius(float h) { return mix(5.0, 85.0, pow(saturate(h / 150.0), 1.7)); }
+
+vec4 typhoonWall(vec3 p, float foot) {
+    float h = p.y;
+    if (h < foot || h > 150.0) return vec4(0.0);
+    float a = atan(p.z, p.x);
+    float rho = length(p.xz);
+    // two octaves of noise are enough at the size the walls are seen
+    vec3 q = vec3(a * 2.2 + h * 0.035 - iTime * 1.6, h * 0.025, rho * 0.03);
+    float swirl = valueNoise(q) * 0.65 + valueNoise(q * 2.03 + 7.1) * 0.35;
+    float alpha = smoothstep(0.38, 0.75, swirl) * smoothstep(foot, foot + 12.0, h) * smoothstep(150.0, 135.0, h) * 0.6;
+    return vec4(mix(vec3(0.38, 0.34, 0.46), vec3(0.8, 0.76, 0.9), saturate(swirl)), alpha);
+}
+
 vec4 typhoonFunnel(vec3 rd, float sceneT) {
     if (Typhoon <= 0.001) return vec4(0.0);
-    const float HEIGHT = 150.0;
     vec3 axis = HeadRel - vec3(0.0, 0.3, 0.0);
-    float foot = HEIGHT * (1.0 - Typhoon);          // the funnel's bottom, above the ground
-    // march the slab of air the funnel can occupy
-    float tMax = min(sceneT, 420.0);
+    float foot = 150.0 * (1.0 - Typhoon);          // the funnel's bottom, above the ground
+    float tMax = min(sceneT, 900.0);
     vec4 acc = vec4(0.0);
-    float t = 0.5;
-    for (int i = 0; i < 40; i++) {
-        vec3 p = rd * t - axis;
-        float h = p.y;
-        float rho = length(p.xz);
-        float radius = mix(5.0, 85.0, pow(saturate(h / HEIGHT), 1.7));
-        float shell = exp(-abs(rho - radius) / (2.5 + 0.12 * h)) * step(foot, h) * step(h, HEIGHT);
-        float dustWeight = exp(-abs(h) / 2.0) * exp(-abs(rho - 9.0) / 5.0) * smoothstep(0.9, 1.0, Typhoon);
-        float swirl = 0.0;
-        float density = 0.0;
-        // the noise is the costly part: only where there is wall or dust to shape
-        if (shell > 0.02 || dustWeight > 0.02) {
-            float a = atan(p.z, p.x);
-            if (shell > 0.02) {
-                swirl = fbm(vec3(a * 2.2 + h * 0.035 - iTime * 1.6, h * 0.025, rho * 0.03));
-                density = shell * smoothstep(0.38, 0.75, swirl) * smoothstep(foot, foot + 12.0, h) * 0.32;
-            }
-            // dust thrown up where the foot touches the ground
-            if (dustWeight > 0.02)
-                density += dustWeight * saturate(valueNoise(vec3(a * 3.0 - iTime * 2.5, rho * 0.2, 0.0)) * 1.6 - 0.3) * 0.25;
+    float t = 0.3;
+    vec3 p = rd * t - axis;
+    float f = length(p.xz) - typhoonRadius(p.y);
+    int hits = 0;
+    for (int i = 0; i < 28; i++) {
+        float tn = min(t * 1.28 + 0.6, tMax);
+        vec3 pn = rd * tn - axis;
+        float fn = length(pn.xz) - typhoonRadius(pn.y);
+        if (sign(fn) != sign(f)) {
+            // the crossing, between the two samples
+            float tc = mix(t, tn, f / (f - fn));
+            vec4 wall = typhoonWall(rd * tc - axis, foot);
+            acc.rgb += (1.0 - acc.a) * wall.rgb * wall.a;
+            acc.a += (1.0 - acc.a) * wall.a;
+            if (++hits == 2) break;
         }
-        vec3 c = mix(vec3(0.38, 0.34, 0.46), vec3(0.8, 0.76, 0.9), saturate(swirl));
-        acc.rgb += (1.0 - acc.a) * c * density;
-        acc.a += (1.0 - acc.a) * density;
-        if (acc.a > 0.97) break;
-        t += max(1.5, t * 0.06);
-        if (t > tMax) break;
+        t = tn;
+        f = fn;
+        if (t >= tMax) break;
+    }
+    // dust thrown up where the foot touches the ground: where the ray meets the ground ring
+    if (Typhoon > 0.9 && rd.y < -0.01) {
+        float tg = -axis.y / rd.y;
+        if (tg > 0.0 && tg < sceneT + 2.0) {
+            vec3 g = rd * tg - axis;
+            float rho = length(g.xz);
+            float ring = exp(-abs(rho - 9.0) / 5.0);
+            if (ring > 0.05) {
+                float dust = saturate(valueNoise(vec3(atan(g.z, g.x) * 3.0 - iTime * 2.5, rho * 0.2, 0.0)) * 1.6 - 0.3)
+                           * ring * 0.4 * smoothstep(0.9, 1.0, Typhoon);
+                acc.rgb += (1.0 - acc.a) * vec3(0.55, 0.5, 0.58) * dust;
+                acc.a += (1.0 - acc.a) * dust;
+            }
+        }
     }
     return vec4(acc.rgb, saturate(acc.a) * Typhoon);
 }
 
 /**
- * The presence walking up to Garou across the land: the column of light, swaying with its
+ * The presence walking up to Garou across the land: the beam of light, moving with its
  * stride. Or the supplied picture, bobbing with the steps. Colour and coverage; terrain in
  * front hides it.
  */
@@ -649,7 +722,8 @@ vec3 planetAtlas(int index, vec3 n) {
  */
 vec4 planetAt(int i) {
     float orbit[7] = float[7](1359.0, 1976.0, 3092.0, 6454.0, 9313.0, 14136.0, 18504.0);
-    float phase[7] = float[7](2.1, -1.2, 0.9, -2.4, 2.7, -0.5, 1.6);
+    // GarouAscensionScript.PLANET_ORBIT, PLANET_PHASE, PLANET_RADIUS: the flight out passes them
+    float phase[7] = float[7](2.1, -1.2, 0.3, -0.22, 0.17, -0.12, 0.09);
     float radius[7] = float[7](1.2, 2.9, 1.6, 34.0, 28.0, 12.0, 11.5);
     vec3 e1 = normalize(-SpaceSun);
     vec3 e2 = normalize(cross(UP, e1));
@@ -719,12 +793,13 @@ vec3 galaxyDisc(vec3 ro, vec3 rd, float pix) {
 // galaxies take over, and the light of the rest becomes a glow along the web. The lines of light
 // join the galaxies of a coarse grid, cell to neighbouring cell, spreading out from ours.
 
-const float GALAXY_CELL = 2.4e6;     // Earth radii between neighbouring galaxies
+const float GALAXY_CELL = 6.0e5;     // Earth radii between neighbouring galaxies: close enough that a
+                                     // ring of them is in frame while our own still fills much of it
 const float WEB_TILE_3 = 7.0e9;      // the web map's tile at the scale of superclusters
 const float WEB_TILE_2 = 7.0e8;      // ... of clusters
 const float WEB_TILE_1 = 7.0e7;      // ... of groups
-const float LINK_CELL = 3.5e8;       // the grid of galaxies the lines join
-const float WEB_REACH = 26.0;        // GarouAscensionScript.WEB_REACH, in link cells
+const float LINK_CELL = 1.5e8;       // the grid of galaxies the lines join: thousands of them in frame
+const float WEB_REACH = 80.0;        // GarouAscensionScript.WEB_REACH, in link cells
 
 vec3 universeNormal() { return normalize(vec3(0.25, 1.0, 0.15)); }
 
@@ -811,16 +886,67 @@ vec3 sheetGalaxy(vec2 d, float radius, vec3 h, vec3 tint, float w, float bright)
     return col * bright;
 }
 
-/** The link grid's galaxy in cell c, and whether there is one; ours is at the corner of cell 0. */
-vec2 linkNode(ivec2 c, float w, out bool on) {
+/**
+ * The link grid's galaxy in cell c, and whether there is one; ours is at the corner of cell 0.
+ * `density` is the web's density here (read once per pixel, not per galaxy: neighbours share it).
+ */
+vec2 linkNode(ivec2 c, float density, out bool on) {
     if (c == ivec2(0)) {
         on = true;
         return vec2(0.0);
     }
     vec3 h = hash33(vec3(vec2(c), 41.0));
     vec2 node = (vec2(c) + 0.15 + 0.7 * h.xy) * LINK_CELL;
-    on = h.z < cosmicDensity(node, w, true) * 2.4;
+    // everywhere, thickest along the web: the voids thin out but are never empty
+    on = h.z < 0.5 + density * 2.5;
     return node;
+}
+
+vec3 hueColour(float h) {
+    return clamp(abs(fract(h + vec3(0.0, 2.0 / 3.0, 1.0 / 3.0)) * 6.0 - 3.0) - 1.0, 0.0, 1.0);
+}
+
+/**
+ * A colour from OKLCH (perceptual lightness, chroma, hue in turns), as display sRGB. Picking L, C
+ * and h at random spreads colours evenly over everything a screen can show: teal, salmon, olive,
+ * lavender, coral, mint, ochre, wine... not just the six corners of the RGB wheel.
+ */
+vec3 oklch(float lightness, float chroma, float hue) {
+    float a = chroma * cos(hue * TAU);
+    float b = chroma * sin(hue * TAU);
+    float l = lightness + 0.3963377774 * a + 0.2158037573 * b;
+    float m = lightness - 0.1055613458 * a - 0.0638541728 * b;
+    float s = lightness - 0.0894841775 * a - 1.2914855480 * b;
+    l = l * l * l;
+    m = m * m * m;
+    s = s * s * s;
+    vec3 linear = vec3(4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+                       -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+                       -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s);
+    return pow(clamp(linear, 0.0, 1.0), vec3(1.0 / 2.2));
+}
+
+/** A random colour of its own for a seed: any hue, from pale to deep, from greyish to vivid. */
+vec3 randomColour(vec2 seed) {
+    vec3 h = hash33(vec3(seed, 12.7));
+    return oklch(0.5 + 0.45 * h.x, 0.04 + 0.26 * h.y * h.y, h.z);
+}
+
+/**
+ * A line's own colour at `along` (0..1 down it), from its seed: most lines run from one colour of
+ * their own into another; some burn white-hot, some are dashed in two colours, some run through
+ * the whole wheel; each with its own brightness.
+ */
+vec3 lineColour(vec2 seed, float along) {
+    vec3 h = hash33(vec3(seed, 8.8));
+    vec3 a = randomColour(seed);
+    vec3 b = randomColour(seed + 31.7);
+    vec3 colour;
+    if (h.x < 0.05) colour = vec3(1.0, 0.96, 0.9) * 1.25;                                   // white-hot
+    else if (h.x < 0.13) colour = mix(a, b, step(0.5, fract(along * 7.0)));                // dashed
+    else if (h.x < 0.19) colour = oklch(0.75, 0.18, fract(h.y + along * 1.5));             // a rainbow
+    else colour = mix(a, b, smoothstep(0.0, 1.0, along));
+    return colour * (0.65 + 0.6 * h.z);
 }
 
 /** Distance from p to the segment ab; `along` is where on it (0 at a, 1 at b) the nearest point is. */
@@ -838,36 +964,34 @@ vec3 linkWeb(vec2 u, float w) {
     float reach = pow(SpaceWeb, 2.2) * WEB_REACH;
     float done = smoothstep(0.96, 1.0, SpaceWeb);
     float pulse = 1.0 + done * (0.5 + 0.4 * sin(iTime * 7.0));
-    ivec2 pc = ivec2(floor(u / LINK_CELL));
-    vec2 nodes[16];
-    bool on[16];
-    for (int j = 0; j < 4; j++) {
-        for (int i = 0; i < 4; i++) {
-            bool o;
-            nodes[j * 4 + i] = linkNode(pc + ivec2(i - 1, j - 1), w, o);
-            on[j * 4 + i] = o;
-        }
-    }
+    vec2 cellPos = u / LINK_CELL;
+    ivec2 pc = ivec2(floor(cellPos));
+    float density = cosmicDensity(u, w, true);
+    // Every galaxy sits at least 0.15 of a cell in from its cell's edges, so a line drawn no further
+    // than that from its centre line can only reach this pixel from the four cells round the corner of
+    // the cell it is nearest: 16 lines to look at, not the 36 of the whole neighbourhood.
+    float cellPx = LINK_CELL / w;
+    float lineReach = min(9.0, 0.14 * cellPx);
+    ivec2 corner = pc + ivec2(step(0.5, fract(cellPos)));
     vec3 glow = vec3(0.0);
-    for (int j = 0; j < 3; j++) {
-        for (int i = 0; i < 3; i++) {
-            int k = j * 4 + i;
-            ivec2 c = pc + ivec2(i - 1, j - 1);
-            // the galaxy itself, brighter once the lines have reached it
-            if (on[k]) {
-                float dp = length(u - nodes[k]) / w;
-                float reached = step(length(nodes[k]) / LINK_CELL, reach);
-                glow += mix(galaxyTint(hash12(vec2(c) + 0.7)), vec3(1.0), reached * 0.6)
-                        * (exp(-dp / 1.1) * (1.0 + reached) + exp(-dp / 5.0) * 0.15 * reached);
-            }
-            bool diagonal = hash12(vec2(c) + 3.3) > 0.5;
-            for (int e = 0; e < 3; e++) {
-                int a = k;
-                int b = e == 0 ? k + 1 : (e == 1 ? k + 4 : k + 5);
-                if (e == 2 && !diagonal) { a = k + 1; b = k + 4; }
-                if (!on[a] || !on[b]) continue;
-                vec2 pa = nodes[a];
-                vec2 pb = nodes[b];
+    // (no arrays of galaxies: indexed in a loop they go to slow memory on many GPUs; each one is
+    // recomputed where it is needed instead, a hash)
+    for (int j = -1; j <= 0; j++) {
+        for (int i = -1; i <= 0; i++) {
+            ivec2 c = corner + ivec2(i, j);
+            bool on;
+            vec2 node = linkNode(c, density, on);
+            // its lines: right, up, and the two diagonals of its cell (most cells have one or both)
+            for (int e = 0; e < 4; e++) {
+                if (e >= 2 && hash12(vec2(c) + float(e) * 3.3) > 0.62) continue;
+                ivec2 ca = e == 3 ? c + ivec2(1, 0) : c;
+                ivec2 cb = e == 0 ? c + ivec2(1, 0) : (e == 1 ? c + ivec2(0, 1) : (e == 2 ? c + ivec2(1, 1) : c + ivec2(0, 1)));
+                bool onA;
+                bool onB;
+                vec2 pa = e == 3 ? linkNode(ca, density, onA) : node;
+                onA = e == 3 ? onA : on;
+                vec2 pb = linkNode(cb, density, onB);
+                if (!onA || !onB) continue;
                 float da = length(pa);
                 float db = length(pb);
                 vec2 start = da < db ? pa : pb;
@@ -877,15 +1001,29 @@ vec3 linkWeb(vec2 u, float w) {
                 vec2 tip = mix(start, end, grown);
                 float along;
                 float dpx = segmentDistance(u, start, tip, along) / w;
-                // each line its own colour of the cosmic body, drifting along its length like a
-                // strand of nebula; a pale hot core, the colour in the glow around it
-                float x = hash12(vec2(c) * 1.37 + float(e) * 0.61);
-                vec3 colour = cosmicColour(x + along * grown * 0.18);
-                float core = exp(-dpx / 0.7);
-                float haze = exp(-dpx / 3.0) * 0.16 + exp(-dpx / 9.0) * 0.05;
-                glow += (mix(colour, vec3(0.95, 0.92, 1.0), 0.18) * core * 0.6 + colour * haze) * pulse;
+                if (dpx > lineReach) continue;
+                // each line its own colour (lineColour): thin, so thousands of them side by side
+                // still read one by one
+                vec3 colour = lineColour(vec2(c) * 1.37 + float(e) * 17.13, along * grown);
+                float core = exp(-dpx / 0.5);
+                float haze = exp(-dpx / 2.0) * 0.05;
+                glow += colour * (core * 0.6 + haze) * pulse;
                 if (grown < 1.0) glow += vec3(1.0) * exp(-length(u - tip) / w / 1.5) * 1.4;
             }
+        }
+    }
+    // the galaxies themselves, each a small galaxy of its own, lit up once the lines reach it (a
+    // galaxy is a few pixels across, so it can show in the cells next to its own)
+    for (int j = -1; j <= 1; j++) {
+        for (int i = -1; i <= 1; i++) {
+            ivec2 c = pc + ivec2(i, j);
+            bool on;
+            vec2 node = linkNode(c, density, on);
+            if (!on || length(u - node) > w * 12.0) continue;
+            float reached = step(length(node) / LINK_CELL, reach);
+            vec3 shape = hash33(vec3(vec2(c), 61.0));
+            glow += sheetGalaxy(u - node, w * (3.0 + 3.5 * shape.z), shape, randomColour(vec2(c) * 0.37 + 5.0), w,
+                                0.55 + 0.6 * reached);
         }
     }
     return glow;
@@ -906,18 +1044,32 @@ vec3 universeSheet(vec3 ro, vec3 rd, float pix) {
     float w = t * pix / max(-denom, 0.2);
 
     vec3 col = vec3(0.0);
-    // the light of the galaxies too small to tell apart: a glow along the web, tinted by region
+    // They appear one by one, slowly and then faster and faster: each galaxy has its moment in
+    // SpaceUniverse (squared, so the first few come alone), and pops in with a short flash.
+    float reveal = SpaceUniverse * SpaceUniverse;
+    // the light of the galaxies too small to tell apart: a glow along the web, tinted by region, and
+    // brightest where the filaments knot into superclusters
     float cell0 = GALAXY_CELL / w;
-    if (cell0 < 6.0) {
-        vec3 region = mix(vec3(1.0), cosmicColour(valueNoise(vec3(u / WEB_TILE_3 * 3.0, 5.3)) * 1.5), 0.6);
-        col += region * cosmicDensity(u, w, false) * 0.3 * (1.0 - smoothstep(1.0, 6.0, cell0));
+    if (cell0 < 3.0) {
+        float rho = cosmicDensity(u, w, false);
+        vec3 region = mix(vec3(1.0), cosmicColour(valueNoise(vec3(u / WEB_TILE_3 * 3.0, 5.3)) * 1.5), 0.5);
+        // the knots, where thousands of galaxies crowd together, burn a warm white
+        float knot = pow(rho, 4.0);
+        vec3 tint = mix(region, vec3(1.0, 0.9, 0.75), saturate(knot * 2.0));
+        // (dimmed once the lines spread, so their colours carry)
+        col += tint * (pow(rho, 1.4) * 0.4 + knot * 0.35) * (1.0 - smoothstep(0.5, 3.0, cell0)) * reveal
+             * (1.0 - 0.55 * SpaceWeb);
     }
-    // the galaxies: the finest grid whose cells are a few pixels wide, and the two above it
-    // As the view pulls out the finest grid fades away below four pixels a cell while a coarser one
+    // the galaxies: the finest grid whose cells are a couple of pixels wide, and the two above it
+    // As the view pulls out the finest grid fades away below two pixels a cell while a coarser one
     // fades in on top, so where the grids change over (a ring on screen) nothing jumps.
-    int finest = int(max(ceil(log(4.0 * w / GALAXY_CELL) / log(3.0)), 0.0));
-    float finestFade = smoothstep(4.0, 12.0, GALAXY_CELL * pow(3.0, float(finest)) / w);
-    if (finest == 0) finestFade = max(finestFade, smoothstep(4.0, 12.0, GALAXY_CELL / w));
+    int finest = int(max(ceil(log(2.0 * w / GALAXY_CELL) / log(3.0)), 0.0));
+    // The web's density here, read once: the galaxies a few pixels round this one share it (reading
+    // it per galaxy was dozens of texture reads a pixel).
+    float densityFine = cosmicDensity(u, w, false);
+    float densityCoarse = cosmicDensity(u, w, true);
+    float finestFade = smoothstep(2.0, 6.0, GALAXY_CELL * pow(3.0, float(finest)) / w);
+    if (finest == 0) finestFade = max(finestFade, smoothstep(2.0, 6.0, GALAXY_CELL / w));
     for (int level = finest; level < finest + 3; level++) {
         float size = GALAXY_CELL * pow(3.0, float(level));
         float fade = level == finest ? finestFade : (level == finest + 2 ? 1.0 - finestFade : 1.0);
@@ -928,17 +1080,28 @@ vec3 universeSheet(vec3 ro, vec3 rd, float pix) {
                 vec2 c = base + vec2(i, j);
                 vec4 h = vec4(hash33(vec3(c, float(level) * 7.0 + 1.0)), hash12(c + float(level) * 3.1));
                 vec2 centre = (c + 0.2 + 0.6 * h.xy) * size;
-                if (h.w > cosmicDensity(centre, w, level >= 2) * 1.6) continue;
+                // too far from this pixel to add anything: skip before any of the costly work
+                float reach = max(GALAXY_CELL * 0.33, w * 6.0);
+                if (length(u - centre) > reach) continue;
+                if (h.w > (level >= 2 ? densityCoarse : densityFine) * 1.6) continue;
+                float moment = hash12(c * 1.91 + float(level) * 5.7);
+                if (moment > reveal) continue;
+                float pop = 1.0 + 2.5 * exp(-(reveal - moment) * 90.0);
                 vec3 shape = hash33(vec3(c, float(level) + 19.0));
-                float radius = GALAXY_CELL * (0.05 + 0.12 * h.z);
-                col += sheetGalaxy(u - centre, radius, shape, galaxyTint(hash12(c * 0.73 + float(level))), w,
-                                   (1.0 + 0.4 * float(level)) * fade);
+                float radius = GALAXY_CELL * (0.06 + 0.14 * h.z);
+                // the finest grid is dust; above it each one keeps a galaxy's shape, a few pixels across
+                if (level > finest) radius = max(radius, w * (2.6 + 2.0 * h.z));
+                // a colour of its own once it is big enough to see one (a point keeps its type's tint)
+                vec3 tint = galaxyTint(hash12(c * 0.73 + float(level)));
+                if (radius > w * 2.5) tint = mix(tint, randomColour(c * 0.91 + float(level)), 0.6);
+                col += sheetGalaxy(u - centre, radius, shape, tint, w, (1.0 + 0.4 * float(level)) * fade * pop);
             }
         }
     }
     if (SpaceWeb > 0.001) col += linkWeb(u, w);
-    // where hundreds of lines and galaxies pile up, roll off softly instead of burning to white
-    return col / (1.0 + 0.35 * col);
+    // where thousands of lines and galaxies pile up, roll off softly instead of burning to white,
+    // by the brightest channel so the colours keep their hue
+    return col / (1.0 + 0.55 * max(max(col.r, col.g), col.b));
 }
 
 /** Earth from the real maps, turning slowly. */
@@ -972,26 +1135,36 @@ vec3 shadeEarth(vec3 n, vec3 rd) {
 // the Moon take on the panel's colours on the way, and the panel dissolves in while both keep
 // closing in at the same rate. Then the panels follow by cuts, each with a slow 2D zoom.
 
-/** A texel of the panel on screen, at p in fractions of it (x right, y down), clamped inside it. */
-vec3 panelTexel(vec2 p) {
-    vec2 size = PanelRect.zw * vec2(textureSize(MoonPanelsSampler, 0));
+/** A texel of the panel at `rect` in the stacked texture, at p in fractions of it (x right, y down), clamped inside it. */
+vec3 panelTexelIn(vec4 rect, vec2 p) {
+    vec2 size = rect.zw * vec2(textureSize(MoonPanelsSampler, 0));
     vec2 q = clamp(p, 0.5 / size, 1.0 - 0.5 / size);
-    return texture(MoonPanelsSampler, PanelRect.xy + q * PanelRect.zw).rgb;
+    return texture(MoonPanelsSampler, rect.xy + q * rect.zw).rgb;
 }
 
-/** The panel as the 2D camera shows it at screen point s (0..1, y up). */
-vec3 drawPanel(vec2 s) {
+/** A texel of the panel whose colours the 3D view takes on. */
+vec3 panelTexel(vec2 p) { return panelTexelIn(PanelGradeRect, p); }
+
+/** A panel as its 2D camera `cam` shows it at screen point s (0..1, y up). */
+vec3 drawPanelWith(vec4 rect, vec4 cam, vec2 s) {
     float aspect = OutSize.x / OutSize.y;
-    vec2 p = vec2(PanelCam.x + (s.x - 0.5) * aspect * PanelCam.z / PanelCam.w, PanelCam.y - (s.y - 0.5) * PanelCam.z);
-    float outside = max(-p.x, p.x - 1.0);
-    if (outside <= 0.0) return panelTexel(p);
+    vec2 p = vec2(cam.x + (s.x - 0.5) * aspect * cam.z / cam.w, cam.y - (s.y - 0.5) * cam.z);
+    float outside = max(max(-p.x, p.x - 1.0), max(-p.y, p.y - 1.0));
+    if (outside <= 0.0) return panelTexelIn(rect, p);
     // a panel narrower than the screen leaves its sides: its own edge fills them, carried straight
     // out at first and blurred and dimmed further away, so there is no line where it ends
     vec3 smear = vec3(0.0);
     float spread = 0.01 + outside * 0.25;
-    for (int i = -3; i <= 3; i++) smear += panelTexel(vec2(p.x, p.y + float(i) * spread));
+    for (int i = -3; i <= 3; i++) smear += panelTexelIn(rect, vec2(p.x, p.y + float(i) * spread));
     smear /= 7.0;
-    return mix(panelTexel(p), smear, smoothstep(0.0, 0.08, outside)) * mix(1.0, 0.8, smoothstep(0.0, 0.4, outside));
+    return mix(panelTexelIn(rect, p), smear, smoothstep(0.0, 0.08, outside)) * mix(1.0, 0.8, smoothstep(0.0, 0.4, outside));
+}
+
+/** The panels on screen: one, or one dissolving into the next. */
+vec3 drawPanel(vec2 s) {
+    vec3 col = drawPanelWith(PanelRect, PanelCam, s);
+    if (PanelBlend > 0.001) col = mix(col, drawPanelWith(PanelRect2, PanelCam2, s), PanelBlend);
+    return col;
 }
 
 /** The first panel's drawn Moon: y of its outline at x (fractions of the panel; y down). */
@@ -1052,9 +1225,36 @@ vec4 spaceGod(vec3 ro, vec3 rd, float tScene, float pix) {
     return presenceLight(ro, rd, base, s, 0.0, pix, tScene, SpacePoint, toEarth);
 }
 
+/**
+ * A streak of light across space: a bright head and a tail behind it a third of the way back, God's
+ * white-blue or Garou's violet, seen from far off as a thread and close up as a burning bolt.
+ */
+vec3 spaceStreak(vec3 ro, vec3 rd, float pix, float tMax) {
+    vec3 head = mix(StreakFrom, StreakTo, StreakHead) - ro;
+    vec3 tail = mix(StreakFrom, StreakTo, max(StreakHead - 0.35, 0.0)) - ro;
+    float tRay;
+    float d = raySegment(rd, tail, head, tRay);
+    // the body of the streak is hidden where something (the Moon it leaves) is in front of it; its
+    // head, already out in front, glows regardless (cutting the glow too would leave a dark hole)
+    float body = step(tRay, tMax);
+    float width = max(0.012, tRay * pix * 1.2);
+    // where the streak runs past the camera it fades out rather than ending on a hard edge
+    float inFront = smoothstep(0.0, 0.08, tRay);
+    // brighter toward the head
+    float along = saturate(dot(rd * tRay - tail, head - tail) / max(dot(head - tail, head - tail), 1e-6));
+    vec3 tint = StreakGod > 0.5 ? vec3(0.72, 0.85, 1.0) : vec3(0.82, 0.5, 1.0);
+    vec3 col = mix(tint, vec3(1.0), exp(-d / (width * 0.4))) * (exp(-d / width) * 1.6 + exp(-d / (width * 6.0)) * 0.35)
+             * (0.25 + 0.75 * along) * body;
+    float headT = dot(head, rd);
+    float dh = length(rd * max(headT, 0.0) - head);
+    float headWidth = max(0.012, length(head) * pix * 1.2);
+    col += vec3(1.0, 0.97, 1.0) * (exp(-dh / (headWidth * 1.5)) * 2.5 + exp(-dh / (headWidth * 8.0)) * 0.5) * step(0.0, headT);
+    return min(col * inFront, vec3(3.0)) * StreakVisible;
+}
+
 vec3 renderSpace(vec2 uv) {
     vec3 fwd = normalize(SpaceTarget - SpaceEye);
-    vec3 right = normalize(cross(fwd, UP));
+    vec3 right = normalize(cross(fwd, length(SpaceUp) > 0.5 ? SpaceUp : UP));
     vec3 up = cross(right, fwd);
     float tanHalf = tan(radians(SpaceFov) * 0.5);
     vec2 ndc = uv * 2.0 - 1.0;
@@ -1066,11 +1266,13 @@ vec3 renderSpace(vec2 uv) {
     // the sky: the Milky Way seen from inside it, giving way to the galaxy seen from outside
     vec3 col = mix(milkyWay(rd) * 0.55 + starfield(rd) * 0.6,
                    starfield(rd) * 0.25, SpaceGalaxy);
+#ifdef DRAWS_UNIVERSE
     if (SpaceUniverse > 0.001) {
         // out here the stars of our own galaxy are behind us; only the other galaxies remain
         col = mix(col, vec3(0.002, 0.002, 0.006), SpaceUniverse);
-        col += universeSheet(ro, rd, pix) * SpaceUniverse;
+        col += universeSheet(ro, rd, pix) * smoothstep(0.0, 0.15, SpaceUniverse);
     }
+#endif
     if (MoonSky > 0.001) col = mix(col, moonSkyColour(ro, rd), MoonSky);
     if (PanelGrade > 0.001) {
         // the first panel's sky: its colour over the limb, deepening up to the top of the frame,
@@ -1089,6 +1291,11 @@ vec3 renderSpace(vec2 uv) {
     if (SpaceGalaxy > 0.001) col += galaxyDisc(ro, rd, pix) * SpaceGalaxy;
     float tBest = 1e30;
 
+    // Out past the solar system the Sun is one star among billions: it, the planets, Earth, the
+    // Moon and their orbits fade away rather than glowing on as points beside the galaxy.
+    // (it is gone well before the galaxy comes into view: the whole system is a speck within it)
+    float solarScale = 1.0 - smoothstep(3.8e4, 6.5e4, length(ro - SpaceSun));
+
     // the Sun: a disc with a corona when it is large enough, otherwise a bright star
     vec3 sunRel = SpaceSun - ro;
     const float SUN_RADIUS = 65.0;
@@ -1104,11 +1311,11 @@ vec3 renderSpace(vec2 uv) {
             col = vec3(1.0, 0.95, 0.85) * (0.6 + 0.6 * limb);
         }
     } else {
-        col += vec3(1.0, 0.92, 0.8) * pointGlow(rd, sunRel, pix, 1.6) * 1.5 * (1.0 - PanelGrade);
+        col += vec3(1.0, 0.92, 0.8) * pointGlow(rd, sunRel, pix, 1.6) * 1.5 * (1.0 - PanelGrade) * solarScale;
     }
 
     // the orbits, faint, once the camera is out among the planets
-    float orbitView = smoothstep(800.0, 4000.0, length(ro - SpaceSun)) * (1.0 - SpaceGalaxy);
+    float orbitView = smoothstep(800.0, 4000.0, length(ro - SpaceSun)) * (1.0 - SpaceGalaxy) * solarScale;
     if (orbitView > 0.001) {
         vec3 e1 = normalize(-SpaceSun);
         vec3 normal = normalize(cross(e1, normalize(cross(UP, e1))));
@@ -1138,8 +1345,22 @@ vec3 renderSpace(vec2 uv) {
                 vec3 n = normalize(rd * t - rel);
                 col = planetAtlas(i, n) * (0.08 + 0.92 * saturate(dot(n, normalize(SpaceSun - pl.xyz))));
             }
+            if (i == 4) {
+                // Saturn's ring, from the ring map in the atlas (cell 7): a disc from 1.25 to 2.3
+                // radii, tilted, in front of the planet or hidden behind it
+                vec3 ringNormal = normalize(vec3(0.18, 1.0, 0.3));
+                float denom = dot(rd, ringNormal);
+                if (abs(denom) > 1e-4) {
+                    float tr = dot(rel, ringNormal) / denom;
+                    float r = length(rd * tr - rel) / pl.w;
+                    if (tr > 0.0 && tr < tBest && r > 1.25 && r < 2.3) {
+                        vec4 ring = texture(PlanetsSampler, (vec2(1.0, 3.0) + vec2((r - 1.25) / 1.05, 0.5)) / vec2(2.0, 8.0));
+                        col = mix(col, ring.rgb * 0.9, ring.a);
+                    }
+                }
+            }
         } else {
-            col += planetTint(i) * pointGlow(rd, rel, pix, 1.0) * 0.7 * (1.0 - PanelGrade);
+            col += planetTint(i) * pointGlow(rd, rel, pix, 1.0) * 0.7 * (1.0 - PanelGrade) * solarScale;
         }
     }
 
@@ -1152,12 +1373,12 @@ vec3 renderSpace(vec2 uv) {
             vec3 n = normalize(rd * tm - moonRel);
             vec3 light = normalize(SpaceSun - SpaceMoon);
             vec3 toEye = normalize(ro - SpaceMoon);
-            vec3 across = normalize(vec3(toEye.x, 0.0, toEye.z));
-            // the page's Moon is white and lit from the front; what stands on it is lit from above
-            // and a little behind, so its shadow falls toward us across the surface
-            float pageLight = max(MoonSky, PanelGrade);
-            if (pageLight > 0.001) light = normalize(mix(light, normalize(UP * 0.7 + toEye), pageLight));
-            col = moonSurface(n, light, pix * tm / SpaceMoonRadius);
+            // the page's Moon is white and lit from the front
+            if (MoonSky > 0.001) light = normalize(mix(light, normalize(UP * 0.7 + toEye), MoonSky));
+            vec3 lunarLight = toLunar(light);
+            // flying in from Garou's sky toward the panels, it stays lit as it was up there
+            if (PanelLight > 0.5) lunarLight = SKY_MOON_LIGHT;
+            col = moonSurface(toLunar(n), lunarLight, pix * tm / SpaceMoonRadius);
             if (PanelGrade > 0.001) {
                 // the first panel's Moon: its colour, with a little of the model's craters left in it
                 // (their light and shade around 1, never brightening the colour as a whole)
@@ -1170,7 +1391,7 @@ vec3 renderSpace(vec2 uv) {
             }
         }
     } else {
-        col += vec3(0.9, 0.9, 0.95) * pointGlow(rd, moonRel, pix, 0.8) * 0.6;
+        col += vec3(0.9, 0.9, 0.95) * pointGlow(rd, moonRel, pix, 0.8) * 0.6 * solarScale;
     }
     vec3 earthRel = -ro;
     if (1.0 / length(earthRel) > pix * 1.5) {
@@ -1186,7 +1407,7 @@ vec3 renderSpace(vec2 uv) {
             if (tc < tBest) col += vec3(0.3, 0.55, 1.0) * exp(-max(d - 1.0, 0.0) / 0.025) * 0.6;
         }
     } else {
-        col += vec3(0.4, 0.6, 1.0) * pointGlow(rd, earthRel, pix, 1.0) * 0.8 * (1.0 - PanelGrade);
+        col += vec3(0.4, 0.6, 1.0) * pointGlow(rd, earthRel, pix, 1.0) * 0.8 * (1.0 - PanelGrade) * solarScale;
     }
 
 
@@ -1194,14 +1415,21 @@ vec3 renderSpace(vec2 uv) {
         vec4 god = spaceGod(ro, rd, tBest, pix);
         col = mix(col, god.rgb, god.a);
     }
+    if (StreakVisible > 0.001) col += spaceStreak(ro, rd, pix, tBest);
     return col;
 }
 
 // ---------------------------------------------------------------- manga
 
+/**
+ * How far into the scene a pixel is, along the view: for a perspective projection that depends on
+ * the depth value alone, two multiply-adds and a divide (no matrix product per sample).
+ */
 float linearDepthAt(vec2 uv) {
     float d = texture(DepthSampler, uv).r;
-    return d >= SKY_DEPTH ? 1e5 : length(viewPos(uv, d));
+    if (d >= SKY_DEPTH) return 1e5;
+    float z = d * 2.0 - 1.0;
+    return abs((InvProjMat[2][2] * z + InvProjMat[3][2]) / (InvProjMat[2][3] * z + InvProjMat[3][3]));
 }
 
 float inkEdges(vec2 uv, bool space) {
@@ -1238,17 +1466,26 @@ float speedLines(vec2 uv) {
 // ---------------------------------------------------------------- main
 
 void main() {
+    // the world and space are both drawn while one dissolves into the other at a hand-over
     bool space = SpaceMix > 0.5;
+    bool world = SpaceMix < 0.999;
+    bool spaceSeen = SpaceMix > 0.001;
     pointImage = hasPicture(GodPointSampler);
     walkImage = hasPicture(GodWalkSampler);
     pointDepth = textureSize(GodPointDepthSampler, 0).x > 1;
     walkDepth = textureSize(GodWalkDepthSampler, 0).x > 1;
     vec3 col = vec3(0.0);
-    if (space) {
+    vec3 spaceCol = vec3(0.0);
+#ifdef DRAWS_SPACE
+    if (spaceSeen) {
         // the 3D view, until the chapter's panel has dissolved over it
-        if (PanelMix < 0.999) col = renderSpace(texCoord);
-        if (PanelMix > 0.001) col = mix(col, drawPanel(texCoord), PanelMix);
-    } else {
+        if (PanelMix < 0.999) spaceCol = renderSpace(texCoord);
+        if (PanelMix > 0.001) spaceCol = mix(spaceCol, drawPanel(texCoord), PanelMix);
+        col = spaceCol;
+    }
+#endif
+#ifdef DRAWS_WORLD
+    if (world) {
         vec3 scene = texture(DiffuseSampler, texCoord).rgb;
         float depth = texture(DepthSampler, texCoord).r;
         bool sky = depth >= SKY_DEPTH;
@@ -1270,9 +1507,10 @@ void main() {
         vec4 funnel = typhoonFunnel(rd, sceneT);
         col = mix(col, funnel.rgb, funnel.a);
 
-        // God arrives in a column of light and walks up to Garou
-        col += columnOfLight(rd, sceneT, pix, WalkFeetRel, WalkFeetRel + UP * 260.0, 6.0, ArrivalFlash);
-        if (!sky && ArrivalFlash > 0.001) col += vec3(1.0, 0.97, 0.9) * ArrivalFlash * exp(-length(far - WalkFeetRel) / 20.0);
+        // the beam of light bursting up out of Garou, lighting the ground round him
+        vec3 garouFeet = HeadRel - vec3(0.0, 0.35, 0.0);
+        col += columnOfLight(rd, sceneT, pix, garouFeet, garouFeet + UP * 600.0, 3.0, ArrivalFlash);
+        if (!sky && ArrivalFlash > 0.001) col += vec3(1.0, 0.97, 0.9) * ArrivalFlash * exp(-length(far - garouFeet) / 14.0);
         vec4 walker = walkingPresence(rd, sceneT, pix);
         col = mix(col, walker.rgb, saturate(walker.a));
 
@@ -1286,7 +1524,9 @@ void main() {
         vec3 giftLight;
         vec4 gifts = drawGifts(rd, sceneT, pix, giftLight);
         col = mix(col, gifts.rgb, gifts.a) + giftLight;
+        if (spaceSeen) col = mix(col, spaceCol, SpaceMix);
     }
+#endif
 
     // ink: dark outlines over the colour, and a little more saturation, like a coloured page
     // (the panels keep their own colours: the ink lets go as the 3D view turns into them)
@@ -1296,6 +1536,22 @@ void main() {
         col = mix(col, col * 0.06, edge * ink * 0.9);
         col = mix(vec3(lum(col)), col, 1.0 + 0.25 * ink);
         col = max(col, 0.0);
+    }
+
+    // the thin haze of atmosphere the camera passes through between the world and space: wisps
+    // streaming past (down the screen when rising, up it when coming down), never thick enough to hide
+    // anything, brightest at the middle of the dissolve
+    if (CloudVeil > 0.001) {
+        float aspect = OutSize.x / OutSize.y;
+        vec2 q = (texCoord - 0.5) * vec2(aspect, 1.0);
+        // radial streaming: the camera moves along its view, so the wisps fly out from the centre
+        float r = length(q);
+        vec2 dir = q / max(r, 1e-3);
+        float flow = log(max(r, 0.02)) * 2.0 - iTime * 3.0 * VeilRise;
+        float d = fbm(vec3(dir * 3.0, flow)) * 0.7 + fbm(vec3(dir * 7.0, flow * 1.7 + 3.1)) * 0.3;
+        float wisp = smoothstep(0.45, 0.85, d) * smoothstep(0.05, 0.5, r);
+        vec3 haze = mix(vec3(0.62, 0.74, 0.92), vec3(0.95, 0.97, 1.0), d) * mix(1.0, 0.5, SkyDark);
+        col = mix(col, haze, saturate(CloudVeil * (0.12 + 0.3 * wisp)));
     }
 
     if (SpeedLines > 0.001) {

@@ -53,6 +53,8 @@
   "death.attack.serious_punch_second_damage": "Maybe it was unintentional.",
   "death.attack.csrc_damage": "%1$s was disintegrated by %2$s's collapsing star",
   "death.attack.csrc_damage.item": "%1$s was disintegrated by %2$s's collapsing star using %3$s",
+  "death.attack.radiation": "%1$s died of radiation sickness",
+  "death.attack.radiation.player": "%1$s died of radiation sickness from %2$s's blast",
 
   "skill.boros.no_energy": "§c§lNo Vital Energy!",
   "skill.boros.insufficient_energy": "§e§lNot enough Energy!",
@@ -100,7 +102,7 @@
   "gui.onepunchcrafts.csrc_options.voice.english": "English",
   "gui.onepunchcrafts.csrc_options.voice.portuguese": "Portuguese",
   "gui.onepunchcrafts.garou_ascension.skip": "[%s] Skip",
-  "gui.onepunchcrafts.garou_ascension.moon_watches": "THE MOON WATCHES",
+  "gui.onepunchcrafts.garou_ascension.moon_watches": "月が見ている",
   "gui.onepunchcrafts.garou_ascension.title_sub": "覚醒 — Awakening",
   "gui.onepunchcrafts.csrc_options.voice_volume": "Voice volume: %1$s%%",
   "gui.onepunchcrafts.csrc_options.music_volume": "Soundtrack volume: %1$s%%",
@@ -151,6 +153,8 @@
   "technique.garou.opponent_mode.active": "Copy/end target stance",
   "technique.garou.gravity_knuckle": "Gravity Knuckle",
   "technique.garou.nuclear_fission": "Nuclear Fission Fist",
+  "technique.garou.nuclear_fission.primary": "Detonate on the creature hit",
+  "technique.garou.nuclear_fission.active": "Detonate where you aim",
   "technique.garou.nuclear_gravity_knuckle": "Nuclear Fission Gravity Knuckle",
   "technique.garou.portal_strike": "Portal Strike",
   "technique.garou.portal_combo": "Portal Combo",
@@ -165,5 +169,6 @@
   "gui.onepunchcrafts.vfx_options.saitama_profile.original": "Original",
   "gui.onepunchcrafts.vfx_options.saitama_profile.new": "New",
   "subtitles.onepunchcrafts.csrc_shout": "Boros roars his ultimate attack",
-  "subtitles.onepunchcrafts.csrc_charge": "Boros' heart pounds"
+  "subtitles.onepunchcrafts.csrc_charge": "Boros' heart pounds",
+  "effect.onepunchcrafts.radiation": "Radiation"
 }

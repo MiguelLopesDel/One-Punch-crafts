@@ -87,9 +87,9 @@ public final class GarouContent {
     public static final Id EFFECT_COSMIC_ASCENSION = id("effect/garou_cosmic_ascension");
 
     /** Length of the ascension, shared by the server effect and the client cinematic script. */
-    public static final int ASCENSION_TICKS = 958;
+    public static final int ASCENSION_TICKS = 1070;
     /** When Garou lands from the Moon during the ascension and opens the crater. */
-    public static final int ASCENSION_IMPACT_TICK = 848;
+    public static final int ASCENSION_IMPACT_TICK = 960;
 
     public static final Id CUE_ADAPTATION = id("cue/garou_adaptation");
     public static final Id CUE_FLOW = id("cue/garou_flow");
@@ -110,6 +110,8 @@ public final class GarouContent {
     public static final Id CUE_ASCENSION_END = id("cue/garou_ascension_end");
     public static final Id CUE_GRAVITY = id("cue/garou_gravity");
     public static final Id CUE_NUCLEAR = id("cue/garou_nuclear");
+    /** The Nuclear Fission Fist goes off: at the punched creature, or where the caster aims. */
+    public static final Id CUE_NUCLEAR_DETONATE = id("cue/garou_nuclear_detonate");
     public static final Id CUE_NUCLEAR_GRAVITY = id("cue/garou_nuclear_gravity");
     public static final Id CUE_PORTAL = id("cue/garou_portal");
     public static final Id CUE_PORTAL_COMBO = id("cue/garou_portal_combo");
@@ -232,8 +234,12 @@ public final class GarouContent {
         registries.abilities.register(GRAVITY_KNUCKLE, cast(GRAVITY_KNUCKLE, Timeline.builder(id("timeline/garou_gravity_knuckle"), 14)
                 .cue(0, CUE_GRAVITY).cue(7, CUE_GRAVITY)
                 .at(10, new Timeline.Command.StrikeTarget(GRAVITY_STRIKE, Timeline.TargetRef.PRIMARY)).build()));
-        registries.abilities.register(NUCLEAR_FISSION, cast(NUCLEAR_FISSION, Timeline.builder(id("timeline/garou_nuclear_fission"), 16)
-                .cue(0, CUE_NUCLEAR).at(10, new Timeline.Command.StrikeTarget(NUCLEAR_STRIKE, Timeline.TargetRef.PRIMARY)).build()));
+        // A punch with the technique selected sets it off at the creature hit; Z sets it off where the caster aims.
+        Timeline nuclear = Timeline.builder(id("timeline/garou_nuclear_fission"), 16)
+                .cue(0, CUE_NUCLEAR).cue(10, CUE_NUCLEAR_DETONATE).build();
+        registries.abilities.register(NUCLEAR_FISSION, new DeclarativeAbility(NUCLEAR_FISSION,
+                ignored -> Optional.of(new AttackPlan(List.of(new AttackPlan.Action.StartTimeline(nuclear)))),
+                ignored -> new Ability.Activation.Scheduled(nuclear)));
         registries.abilities.register(NUCLEAR_GRAVITY_KNUCKLE, cast(NUCLEAR_GRAVITY_KNUCKLE,
                 Timeline.builder(id("timeline/garou_nuclear_gravity"), 20).cue(0, CUE_NUCLEAR_GRAVITY)
                         .cue(9, CUE_GRAVITY).at(14, new Timeline.Command.StrikeTarget(NUCLEAR_GRAVITY_STRIKE,
@@ -286,7 +292,8 @@ public final class GarouContent {
                 "technique.garou.cosmic_fear_mode.active");
         registerCast(registries, OPPONENT_MODE, "technique.garou.opponent_mode", "technique.garou.opponent_mode.active");
         registerCast(registries, GRAVITY_KNUCKLE, "technique.garou.gravity_knuckle");
-        registerCast(registries, NUCLEAR_FISSION, "technique.garou.nuclear_fission");
+        registries.techniques.register(NUCLEAR_FISSION, combat(NUCLEAR_FISSION, "technique.garou.nuclear_fission",
+                "technique.garou.nuclear_fission.primary", "technique.garou.nuclear_fission.active"));
         registerCast(registries, NUCLEAR_GRAVITY_KNUCKLE, "technique.garou.nuclear_gravity_knuckle");
         registerCast(registries, PORTAL_STRIKE, "technique.garou.portal_strike");
         registerCast(registries, PORTAL_COMBO, "technique.garou.portal_combo");

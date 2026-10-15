@@ -55,6 +55,9 @@ public final class ManagedPostChain {
     private int chainWidth = -1;
     private int chainHeight = -1;
     private boolean shaderpackActive;
+    /** A target the chain declares with a fixed size, kept at this fraction of the screen instead, filtered. */
+    private String scaledTarget;
+    private float targetScale = 1;
 
     public ManagedPostChain(ResourceLocation chainId, String displayName) {
         this.chainId = chainId;
@@ -62,6 +65,34 @@ public final class ManagedPostChain {
         this.shaderpackActive = queryIrisShaderpackInUse();
         FMLJavaModLoadingContext.get().getModEventBus().addListener(this::onRegisterReloadListeners);
         MinecraftForge.EVENT_BUS.addListener(this::onClientTick);
+    }
+
+    /**
+     * Keeps one of the chain's targets (declared in its JSON with a placeholder size) at a fraction
+     * of the screen, sampled with bilinear filtering: a pass rendering into it runs on fewer pixels,
+     * and the pass reading it back out scales it up smoothly.
+     */
+    public ManagedPostChain scaledTarget(String name, float scale) {
+        this.scaledTarget = name;
+        this.targetScale = scale;
+        return this;
+    }
+
+    /**
+     * The camera's rotation (world to view, camera-relative) for a chain run at
+     * {@code RenderLevelStageEvent.Stage.AFTER_LEVEL}. That stage's event does not carry it: Forge
+     * hands it the pose stack holding only the projection (and view bobbing), so its
+     * {@code getPoseStack().last().pose()} is the projection a second time, and a shader rebuilding
+     * world directions from it draws everything fixed to the screen, turning with the camera. The
+     * game keeps the real rotation, roll included, as the inverse view rotation it sets just before.
+     */
+    public static Matrix4f afterLevelViewRotation() {
+        return new Matrix4f(com.mojang.blaze3d.systems.RenderSystem.getInverseViewRotationMatrix()).invert();
+    }
+
+    /** One of the chain's own render targets, or null while the chain is not built. */
+    public RenderTarget target(String name) {
+        return chain == null ? null : chain.getTempTarget(name);
     }
 
     /** True when the shader path is available; quad fallbacks should stay quiet. */
@@ -134,10 +165,28 @@ public final class ManagedPostChain {
             chainWidth = -1;
             chainHeight = -1;
             resizeChain(minecraft);
+            warm(minecraft);
             com.onepunchcrafts.OnePunchCrafts.LOGGER.info("[onepunchcrafts] {} post chain built successfully.", displayName);
         } catch (IOException exception) {
             com.onepunchcrafts.OnePunchCrafts.LOGGER.error("Failed to load {} post chain", displayName, exception);
             closeChain();
+        }
+    }
+
+    /**
+     * Draws the chain once, right after building it, while the game is loading. A driver may only
+     * finish compiling a shader on its first real draw (the Intel one does when the state it guessed at
+     * link time differs); without this, that would land on the first frame the effect is used. The
+     * picture it makes is thrown away: every frame starts by clearing the screen.
+     */
+    private void warm(Minecraft minecraft) {
+        if (chain == null || shaderpackActive) return;
+        try {
+            chain.process(0.0f);
+        } catch (RuntimeException exception) {
+            com.onepunchcrafts.OnePunchCrafts.LOGGER.debug("[onepunchcrafts] {} warm-up draw skipped", displayName, exception);
+        } finally {
+            minecraft.getMainRenderTarget().bindWrite(false);
         }
     }
 
@@ -150,6 +199,21 @@ public final class ManagedPostChain {
         chain.resize(mainTarget.width, mainTarget.height);
         chainWidth = mainTarget.width;
         chainHeight = mainTarget.height;
+        if (scaledTarget != null) {
+            RenderTarget target = chain.getTempTarget(scaledTarget);
+            if (target != null) {
+                target.resize(Math.max(1, Math.round(mainTarget.width * targetScale)),
+                        Math.max(1, Math.round(mainTarget.height * targetScale)), Minecraft.ON_OSX);
+                target.setFilterMode(org.lwjgl.opengl.GL11.GL_LINEAR);
+                // A pass draws its quad in its output's pixels but projects it with the chain's
+                // matrix, which spans the whole screen: into a smaller target that only covers its
+                // lower-left corner, and the rest of the frame shows a shrunken copy. The passes
+                // writing into this target get a matrix spanning the target itself.
+                Matrix4f ortho = new Matrix4f().setOrtho(0, target.width, 0, target.height, 0.1f, 1000f);
+                for (PostPass pass : getPasses())
+                    if (pass.outTarget == target) pass.setOrthoMatrix(ortho);
+            }
+        }
     }
 
     private List<PostPass> getPasses() {
