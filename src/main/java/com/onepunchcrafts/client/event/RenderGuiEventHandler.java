@@ -119,8 +119,9 @@ public class RenderGuiEventHandler {
                 ? "hud.onepunchcrafts.garou.form.cosmic"
                 : state.tags().contains(GarouContent.TAG_MONSTER)
                 ? "hud.onepunchcrafts.garou.form.monster" : "hud.onepunchcrafts.garou.form.base";
-        Component text = Component.translatable("hud.onepunchcrafts.garou.power", String.format("%.0f", percentage),
-                Component.translatable(formKey));
+        Component text = state.tags().contains(GarouContent.TAG_COSMIC)
+                ? Component.translatable("hud.onepunchcrafts.garou.power", String.format("%.0f", percentage), Component.translatable(formKey))
+                : com.onepunchcrafts.client.render.MonsterGarouRenderer.statusText(net.minecraft.client.Minecraft.getInstance().player);
         int color = percentage > 50 ? 0xFFB77CFF : percentage > 20 ? 0xFFFFC65A : 0xFFFF5A70;
         int textWidth = font.width(text);
         int x = (width - textWidth) / 2;

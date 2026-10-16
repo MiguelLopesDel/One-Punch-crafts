@@ -109,6 +109,17 @@ public final class NuclearCarver {
         return (int) Math.floor(centreY - depth * (1 - d2));
     }
 
+    /** Feather the moving rim by one chunk instead of clearing a whole chunk on first contact. */
+    static int floorAtWave(int centreX, int centreY, int centreZ, int radius, double wave, int x, int z) {
+        int floor = floorAt(centreX, centreY, centreZ, radius, x, z);
+        if (floor == Integer.MIN_VALUE || wave >= radius) return floor;
+        double distance = Math.hypot((double) x - centreX, (double) z - centreZ);
+        if (distance >= wave) return Integer.MIN_VALUE;
+        double t = Math.min(1, Math.max(0, (wave - distance) / 16.0));
+        double opened = t * t * (3 - 2 * t);
+        return (int) Math.floor(centreY + (floor - centreY) * opened);
+    }
+
     /** The radius the opening has reached `ticks` after the blast. */
     static double waveRadius(int radius, int ticks) {
         double t = Math.min(1, Math.max(0, ticks) / (double) WAVE_TICKS);
@@ -152,7 +163,7 @@ public final class NuclearCarver {
         STAMPS.clear();
     }
 
-    private static void bump(LevelAccessor accessor, BlockPos pos) {
+    static void bump(LevelAccessor accessor, BlockPos pos) {
         if (JOBS.isEmpty() || !(accessor instanceof ServerLevel level)) return;
         bump(level, ChunkPos.asLong(pos.getX() >> 4, pos.getZ() >> 4));
     }
@@ -186,6 +197,8 @@ public final class NuclearCarver {
         int cursor;
         /** Chunks the wave reached while they were not loaded, with whether they hold a ticket. */
         final Map<Long, Boolean> deferred = new LinkedHashMap<>();
+        /** Chunks intersecting the moving rim, with the last radius applied to their columns. */
+        final Map<Long, Double> frontier = new LinkedHashMap<>();
         final Long2ObjectOpenHashMap<Build> builds = new Long2ObjectOpenHashMap<>();
         final LongOpenHashSet built = new LongOpenHashSet();
 
@@ -222,7 +235,7 @@ public final class NuclearCarver {
         }
 
         boolean isDone() {
-            return cursor >= chunks.size() && deferred.isEmpty();
+            return cursor >= chunks.size() && deferred.isEmpty() && frontier.isEmpty();
         }
 
         void tick(long deadline) {
@@ -238,10 +251,26 @@ public final class NuclearCarver {
                 ChunkPos pos = new ChunkPos(entry.getKey());
                 LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
                 if (chunk == null) continue;
-                if (write(chunk)) written.add(chunk);
+                if (write(chunk, wave)) written.add(chunk);
                 if (entry.getValue()) level.getChunkSource().removeRegionTicket(TICKET, pos, 0, pos);
                 waiting.remove();
                 budget--;
+            }
+            // Revisit only the thin moving rim. Reserve half the chunk budget for new chunks.
+            int revisits = MAX_CHUNKS_PER_TICK / 2;
+            for (Map.Entry<Long, Double> entry : new ArrayList<>(frontier.entrySet())) {
+                if (budget <= 0 || revisits <= 0 || System.nanoTime() >= deadline) break;
+                if (wave < radius && wave - entry.getValue() < 4) continue;
+                ChunkPos pos = new ChunkPos(entry.getKey());
+                LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
+                if (chunk == null) {
+                    frontier.remove(entry.getKey());
+                    deferred.putIfAbsent(entry.getKey(), false);
+                    continue;
+                }
+                if (write(chunk, wave) && !written.contains(chunk)) written.add(chunk);
+                budget--;
+                revisits--;
             }
             // then the wave front
             while (cursor < chunks.size() && distances.get(cursor) <= wave && budget > 0 && System.nanoTime() < deadline) {
@@ -251,7 +280,7 @@ public final class NuclearCarver {
                     deferred.put(pos.toLong(), false);
                     continue;
                 }
-                if (write(chunk)) written.add(chunk);
+                if (write(chunk, wave)) written.add(chunk);
                 budget--;
             }
             relightAndResend(level, written);
@@ -287,23 +316,34 @@ public final class NuclearCarver {
                 if (states.get(i) != null) sections[i] = new LevelChunkSection(states.get(i), biomes.get(i));
             boolean[] dirty = new boolean[sections.length];
             boolean[] lit = new boolean[sections.length];
-            carve(pos, sections, floors(pos), dirty, lit);
+            carve(pos, sections, floors(pos), dirty, lit, true);
             return new Built(sections, dirty, lit);
         }
 
         /** Writes the crater into a loaded chunk: swaps in what was built ahead, or cuts it now. */
-        private boolean write(LevelChunk chunk) {
+        private boolean write(LevelChunk chunk, double wave) {
             ChunkPos pos = chunk.getPos();
             long key = pos.toLong();
-            int[] floor = floors(pos);
-            if (floor == null) return false;
+            boolean complete = wave >= radius || wave >= farthestColumn(pos) + 16;
+            int[] floor = complete ? floors(pos) : floors(pos, wave);
+            if (floor == null) {
+                // Not opened yet, though the wave has reached the chunk: the centre chunk on the
+                // blast's first tick (a wave of radius 0 opens no column). It stays on the rim to be
+                // revisited; dropped here, the cursor has passed it and it was never cut, leaving an
+                // untouched chunk standing in the crater.
+                if (complete) frontier.remove(key);
+                else frontier.put(key, wave);
+                return false;
+            }
+            if (complete) frontier.remove(key);
+            else frontier.put(key, wave);
             LevelChunkSection[] sections = chunk.getSections();
             boolean[] dirty;
             boolean[] lit;
             Build build = builds.remove(key);
             Built ready = null;
             if (build != null) {
-                if (build.chunk() == chunk && build.stamp() == stamp(level, key) && build.job().isDone()
+                if (complete && build.chunk() == chunk && build.stamp() == stamp(level, key) && build.job().isDone()
                         && !build.job().isCompletedExceptionally()) ready = build.job().join();
                 else build.job().cancel(false);
             }
@@ -315,7 +355,7 @@ public final class NuclearCarver {
             } else {
                 dirty = new boolean[sections.length];
                 lit = new boolean[sections.length];
-                carve(pos, sections, floor, dirty, lit);
+                carve(pos, sections, floor, dirty, lit, complete);
             }
             boolean any = false;
             ThreadedLevelLightEngine light = level.getChunkSource().getLightEngine();
@@ -336,12 +376,20 @@ public final class NuclearCarver {
         }
 
         /** The floor of each column of a chunk (x * 16 + z), or null when none lies in the crater. */
-        private int[] floors(ChunkPos pos) {
+        private double farthestColumn(ChunkPos pos) {
+            double dx = Math.max(Math.abs((double) pos.getMinBlockX() - cx), Math.abs((double) pos.getMaxBlockX() - cx));
+            double dz = Math.max(Math.abs((double) pos.getMinBlockZ() - cz), Math.abs((double) pos.getMaxBlockZ() - cz));
+            return Math.hypot(dx, dz);
+        }
+
+        private int[] floors(ChunkPos pos) { return floors(pos, radius); }
+
+        private int[] floors(ChunkPos pos, double wave) {
             int[] floor = new int[256];
             boolean any = false;
             for (int x = 0; x < 16; x++)
                 for (int z = 0; z < 16; z++) {
-                    int f = floorAt(cx, cy, cz, radius, pos.getMinBlockX() + x, pos.getMinBlockZ() + z);
+                    int f = floorAtWave(cx, cy, cz, radius, wave, pos.getMinBlockX() + x, pos.getMinBlockZ() + z);
                     if (f != Integer.MIN_VALUE) {
                         f = Math.max(f, minY);
                         any = true;
@@ -352,7 +400,7 @@ public final class NuclearCarver {
         }
 
         /** Cuts the sections down to the floor and scorches it; marks what changed. Safe off-thread on copies. */
-        private void carve(ChunkPos pos, LevelChunkSection[] sections, int[] floor, boolean[] dirty, boolean[] lit) {
+        private void carve(ChunkPos pos, LevelChunkSection[] sections, int[] floor, boolean[] dirty, boolean[] lit, boolean scorch) {
             if (floor == null) return;
             int columns = 0;
             int highest = Integer.MIN_VALUE;
@@ -388,7 +436,8 @@ public final class NuclearCarver {
                     }
                 if (changed) dirty[i] = lit[i] = true;
             }
-            // the new floor is burnt
+            // Only scorch the final floor, never the temporary heights along the moving rim.
+            if (!scorch) return;
             for (int x = 0; x < 16; x++)
                 for (int z = 0; z < 16; z++) {
                     int f = floor[x * 16 + z];
@@ -435,10 +484,12 @@ public final class NuclearCarver {
         void finishLoaded() {
             List<LevelChunk> written = new ArrayList<>();
             while (cursor < chunks.size()) deferred.putIfAbsent(chunks.get(cursor++).toLong(), false);
+            for (long key : frontier.keySet()) deferred.putIfAbsent(key, false);
+            frontier.clear();
             for (Map.Entry<Long, Boolean> entry : deferred.entrySet()) {
                 ChunkPos pos = new ChunkPos(entry.getKey());
                 LevelChunk chunk = level.getChunkSource().getChunkNow(pos.x, pos.z);
-                if (chunk != null && write(chunk)) written.add(chunk);
+                if (chunk != null && write(chunk, radius)) written.add(chunk);
                 if (entry.getValue()) level.getChunkSource().removeRegionTicket(TICKET, pos, 0, pos);
             }
             deferred.clear();

@@ -20,6 +20,8 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.UUID;
 import java.util.function.ObjDoubleConsumer;
@@ -126,7 +128,8 @@ public final class NuclearBlast {
                 target.hasImpulse = true;
                 target.hurtMarked = true;
             }
-            if (!target.isAlive()) continue;
+            if (!target.isAlive() || distance >= shock
+                    || target instanceof Player player && HelpUtility.isSaitamaServerSide(player)) continue;
             target.addEffect(new MobEffectInstance(RegisterEffects.RADIATION.get(), RadiationEffect.DURATION, 0, false, true, true));
             if (!(target instanceof Player) && distance < shock) target.addEffect(new MobEffectInstance(MobEffects.BLINDNESS, 120));
         }
@@ -134,17 +137,24 @@ public final class NuclearBlast {
         if (ServerConfig.NUCLEAR_CRATER_RADIUS.get() > 0 && level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING))
             NuclearCarver.start(level, BlockPos.containing(centre), ServerConfig.NUCLEAR_CRATER_RADIUS.get());
 
+        long blastId = NuclearAftermath.nextId();
+        Set<UUID> viewers = new HashSet<>();
+        int craterRadius = level.getGameRules().getBoolean(GameRules.RULE_MOBGRIEFING)
+                ? ServerConfig.NUCLEAR_CRATER_RADIUS.get() : 0;
         for (ServerPlayer player : level.players()) {
             double distance = player.getEyePosition().distanceTo(centre);
             if (distance > VISIBLE_RANGE) continue;
+            viewers.add(player.getUUID());
             int blind = 0;
             if (player != caster && !HelpUtility.isSaitamaServerSide(player)) {
                 Vec3 toBlast = centre.subtract(player.getEyePosition());
                 double facing = toBlast.lengthSqr() < 1.0e-4 ? 1 : player.getLookAngle().dot(toBlast.normalize());
                 blind = blindTicks(distance, facing, occluded(level, player, centre, scale), scale);
             }
-            NetworkRegister.sendToPlayer(player, new NuclearBlastPacket(caster.getId(), centre, visualScale(scale), blind));
+            NetworkRegister.sendToPlayer(player, new NuclearBlastPacket(caster.getId(), centre, visualScale(scale),
+                    craterRadius, blind, level.getGameTime(), blastId));
         }
+        NuclearAftermath.start(caster, centre, visualScale(scale), craterRadius, viewers, blastId);
     }
 
     /** Whether terrain hides the fireball (its upper half, which rises fast) from the player. */
@@ -152,7 +162,7 @@ public final class NuclearBlast {
         Vec3 eye = player.getEyePosition();
         Vec3 target = centre.add(0, fireballRadius(scale) * 0.5, 0);
         if (eye.distanceTo(target) > BLIND_RANGE) return false;
-        var hit = level.clip(new ClipContext(eye, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player));
+        var hit = LoadedRay.clip(level, new ClipContext(eye, target, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player));
         return hit.getType() == HitResult.Type.BLOCK && hit.getLocation().distanceTo(target) > fireballRadius(scale) * 0.5;
     }
 }

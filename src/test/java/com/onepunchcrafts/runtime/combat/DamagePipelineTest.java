@@ -12,6 +12,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.onepunchcrafts.runtime.combat.BorosMitigationInterceptor;
 
@@ -69,6 +70,26 @@ class DamagePipelineTest {
         DamageApplier.ApplyResult result = new DamagePipeline().execute(hit, new FakeApplier(target, false));
 
         assertEquals(138_000_000, result.healthAfter(), 0.01, "non-Serious hits cap at 8% max health");
+    }
+
+    @Test
+    void cosmicGarouFallsToTheFiftiethSeriousPunchNotTheFirst() {
+        FakeTarget target = new FakeTarget(GarouMonsterizationRules.COSMIC_HEALTH);
+        target.tags.add(GarouCosmicSeriousInterceptor.COSMIC_TARGET);
+        DamagePipeline pipeline = new DamagePipeline();
+        for (int punch = 1; punch < GarouMonsterizationRules.SERIOUS_HITS_TO_FELL_COSMIC; punch++) {
+            DamageApplier.ApplyResult result = pipeline.execute(context(target), new FakeApplier(target, false));
+            assertTrue(result.alive(), "still standing after Serious Punch " + punch);
+        }
+        DamageApplier.ApplyResult last = pipeline.execute(context(target), new FakeApplier(target, false));
+        assertFalse(last.alive(), "the fiftieth brings him down");
+    }
+
+    @Test
+    void aSeriousPunchStillKillsAnyoneElseOutright() {
+        FakeTarget target = new FakeTarget(GarouMonsterizationRules.COSMIC_HEALTH);
+        DamageApplier.ApplyResult result = new DamagePipeline().execute(context(target), new FakeApplier(target, true));
+        assertFalse(result.alive());
     }
 
     private static DamageContext context(FakeTarget target) {

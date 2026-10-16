@@ -40,6 +40,8 @@ public final class AbilityBook {
     }
     public boolean isReady(Id ability, long now) { return cooldownUntil.getOrDefault(ability, 0L) <= now; }
     public void cooldown(Id ability, long until) { cooldownUntil.put(ability, until); dirty = true; }
+    /** The game tick from which the ability can be used again (0 when it never recharged). */
+    public long readyAt(Id ability) { return cooldownUntil.getOrDefault(ability, 0L); }
 
     public void start(Timeline timeline, long now, String primaryTarget, List<String> targets, Map<String, Double> parameters) {
         running.add(new RunningTimeline(timeline, now, 0, primaryTarget, List.copyOf(targets), Map.copyOf(parameters)));
@@ -65,6 +67,15 @@ public final class AbilityBook {
     }
 
     public List<RunningTimeline> running() { return List.copyOf(running); }
+    public boolean isRunning(Id timelineId) {
+        return running.stream().anyMatch(active -> active.timeline.id().equals(timelineId));
+    }
+    /** Stops a running timeline where it is: its remaining steps never fire. */
+    public boolean cancel(Id timelineId) {
+        boolean removed = running.removeIf(active -> active.timeline.id().equals(timelineId));
+        if (removed) dirty = true;
+        return removed;
+    }
     public void clear() {
         if (selectedTechnique != null || previousTechnique != null || selectedPage != 0
                 || !cooldownUntil.isEmpty() || !running.isEmpty()) {

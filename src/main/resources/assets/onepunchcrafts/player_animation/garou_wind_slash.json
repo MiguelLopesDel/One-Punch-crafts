@@ -1,0 +1,119 @@
+{
+  "format_version": "1.8.0",
+  "animations": {
+    "garou_wind_slash": {
+      "animation_length": 0.25,
+      "bones": {
+        "right_arm": {
+          "rotation": {
+            "0": {
+              "vector": [
+                -80,
+                -45,
+                45
+              ],
+              "easing": "easeInOutSine"
+            },
+            "0.05": {
+              "vector": [
+                -104,
+                45,
+                -48
+              ],
+              "easing": "easeInOutSine"
+            },
+            "0.13": {
+              "vector": [
+                -70,
+                22,
+                -28
+              ],
+              "easing": "easeInOutSine"
+            },
+            "0.25": {
+              "vector": [
+                0,
+                0,
+                0
+              ],
+              "easing": "easeInOutSine"
+            }
+          }
+        },
+        "left_arm": {
+          "rotation": {
+            "0": {
+              "vector": [
+                -65,
+                34,
+                -40
+              ],
+              "easing": "easeInOutSine"
+            },
+            "0.05": {
+              "vector": [
+                -72,
+                -32,
+                38
+              ],
+              "easing": "easeInOutSine"
+            },
+            "0.13": {
+              "vector": [
+                -65,
+                22,
+                -28
+              ],
+              "easing": "easeInOutSine"
+            },
+            "0.25": {
+              "vector": [
+                0,
+                0,
+                0
+              ],
+              "easing": "easeInOutSine"
+            }
+          }
+        },
+        "torso": {
+          "rotation": {
+            "0": {
+              "vector": [
+                3,
+                -24,
+                0
+              ],
+              "easing": "easeInOutSine"
+            },
+            "0.05": {
+              "vector": [
+                4,
+                26,
+                -3
+              ],
+              "easing": "easeInOutSine"
+            },
+            "0.13": {
+              "vector": [
+                3,
+                10,
+                0
+              ],
+              "easing": "easeInOutSine"
+            },
+            "0.25": {
+              "vector": [
+                0,
+                0,
+                0
+              ],
+              "easing": "easeInOutSine"
+            }
+          }
+        }
+      }
+    }
+  },
+  "geckolib_format_version": 2
+}

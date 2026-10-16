@@ -23,10 +23,12 @@ public record Timeline(Id id, int durationTicks, List<Step> steps) {
 
     public sealed interface Command permits Command.Cue, Command.StrikeTarget, Command.StrikeCone,
             Command.StrikeArea, Command.StrikeCylinder, Command.DestroyCylinder, Command.TeleportToTarget,
-            Command.Dash, Command.ApplyEffect {
+            Command.Dash, Command.ApplyEffect, Command.StrikeSweep {
         record Cue(Id cueId, Params params) implements Command {}
         record StrikeTarget(Id strikeId, TargetRef target) implements Command {}
         record StrikeCone(Id strikeId, double range, double halfAngleDegrees) implements Command {}
+        /** A steerable, thin cutting plane, rolled around the current aim direction. */
+        record StrikeSweep(Id strikeId, double range, double halfWidth, double halfThickness, double rollDegrees) implements Command {}
         record StrikeCylinder(Id strikeId, double radius, double length) implements Command {}
         record StrikeArea(Id strikeId, double horizontalRadius, double verticalRadius) implements Command {}
         record DestroyCylinder(double radius, double length) implements Command {}

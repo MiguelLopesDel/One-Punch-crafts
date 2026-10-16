@@ -171,6 +171,42 @@
       "values": [
         0.0
       ]
+    },
+    {
+      "name": "Crater",
+      "type": "float",
+      "count": 2,
+      "values": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "SunDir",
+      "type": "float",
+      "count": 3,
+      "values": [
+        0.45,
+        0.78,
+        0.43
+      ]
+    },
+    {
+      "name": "Flow",
+      "type": "float",
+      "count": 2,
+      "values": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "Quality",
+      "type": "float",
+      "count": 1,
+      "values": [
+        1.0
+      ]
     }
   ]
 }

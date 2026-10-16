@@ -11,6 +11,7 @@ import com.onepunchcrafts.content.ConsecutiveNormalPunches;
 import com.onepunchcrafts.content.SaitamaContent;
 import com.onepunchcrafts.content.BorosContent;
 import com.onepunchcrafts.content.GarouContent;
+import com.onepunchcrafts.runtime.combat.MartialString;
 import com.onepunchcrafts.api.presentation.VfxProfile;
 import com.onepunchcrafts.runtime.ability.AbilityBook;
 import com.onepunchcrafts.runtime.state.PowerState;
@@ -24,6 +25,8 @@ import java.util.Optional;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class PowerEngineTest {
     @Test
@@ -247,6 +250,236 @@ class PowerEngineTest {
         var damage = registries.strikes.require(SaitamaContent.NORMAL_BARRAGE_STRIKE).damage();
         assertEquals(DamageSpec.IFramePolicy.IGNORE, damage.iFramePolicy());
         assertTrue(damage.tags().contains(SaitamaContent.TAG_BARRAGE_HIT));
+    }
+
+    @Test
+    void garouFinishesHisBasicStringWithTheHeldFinisherInsteadOfWheelTechniques() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        RecordingSink sink = new RecordingSink();
+
+        for (MartialString.Finisher finisher : MartialString.Finisher.values())
+            for (int hit = 0; hit < MartialString.LENGTH; hit++)
+                assertTrue(engine.primaryAttack(state, new AbilityContext("actor", 10 + hit, Optional.of("target"), List.of(),
+                        state.powerSetId(), Map.of(GarouContent.PARAM_MARTIAL_HIT, (double) hit,
+                        GarouContent.PARAM_MARTIAL_FINISHER, (double) finisher.ordinal())), sink));
+        assertEquals(List.of(
+                GarouContent.JAB_STRIKE, GarouContent.JAB_STRIKE, GarouContent.CROSS_STRIKE,
+                GarouContent.JAB_STRIKE, GarouContent.JAB_STRIKE, GarouContent.SIDE_KICK_STRIKE,
+                GarouContent.JAB_STRIKE, GarouContent.JAB_STRIKE, GarouContent.UPPERCUT_STRIKE), sink.strikes);
+        // the finishers are no longer techniques on the wheel
+        for (String retired : List.of("ability/garou_cross", "ability/garou_side_kick", "ability/garou_uppercut")) {
+            Id old = new Id("onepunchcrafts", retired);
+            assertFalse(registries.techniques.ids().contains(old), retired);
+            assertFalse(registries.abilities.ids().contains(old), retired);
+            assertTrue(registries.powerSets.require(GarouContent.POWER_SET).techniquePages().stream()
+                    .noneMatch(page -> page.techniques().contains(old)), retired);
+        }
+    }
+
+    @Test
+    void crossFangFlowsThenAlternatesWaterAndWindThenCrossesItsFangs() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        RecordingSink sink = new RecordingSink();
+
+        Ability.Activation activation = engine.activate(state, GarouContent.CROSS_FANG,
+                new AbilityContext("actor", 100, Optional.of("target"), List.of(), state.powerSetId(), Map.of()), sink);
+        Timeline timeline = assertInstanceOf(Ability.Activation.Scheduled.class, activation).timeline();
+        List<Timeline.Step> steps = timeline.steps();
+        assertEquals(new Timeline.Command.Cue(GarouContent.CUE_CROSS_FANG, Timeline.Params.EMPTY), steps.get(0).command());
+        assertEquals(0, steps.get(0).tick());
+        assertTrue(steps.stream().anyMatch(step -> step.tick() == GarouContent.CROSS_FANG_FLOW_TICKS
+                && step.command() instanceof Timeline.Command.Cue cue && cue.cueId().equals(GarouContent.CUE_CROSS_FANG_ASSAULT)));
+        List<Id> assault = steps.stream().filter(step -> step.command() instanceof Timeline.Command.StrikeCone)
+                .map(step -> ((Timeline.Command.StrikeCone) step.command()).strikeId()).toList();
+        assertEquals(List.of(GarouContent.CROSS_FANG_FLOW_STRIKE, GarouContent.CROSS_FANG_CUT_STRIKE,
+                GarouContent.CROSS_FANG_FLOW_STRIKE, GarouContent.CROSS_FANG_CUT_STRIKE,
+                GarouContent.CROSS_FANG_FLOW_STRIKE, GarouContent.CROSS_FANG_CUT_STRIKE,
+                GarouContent.CROSS_FANG_STRIKE), assault);
+        // every blow lands after the stance closes, and the fangs last
+        assertTrue(steps.stream().filter(step -> step.command() instanceof Timeline.Command.StrikeCone)
+                .allMatch(step -> step.tick() > GarouContent.CROSS_FANG_FLOW_TICKS && step.tick() <= GarouContent.CROSS_FANG_FINISHER_AT));
+    }
+
+    @Test
+    void godSlayerStormsEveryoneAroundThenFinishesThemAllAtOnce() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        Ability.Activation activation = engine.activate(state, GarouContent.GOD_SLAYER,
+                new AbilityContext("actor", 100, Optional.empty(), List.of(), state.powerSetId(), Map.of()), new RecordingSink());
+        List<Timeline.Step> steps = assertInstanceOf(Ability.Activation.Scheduled.class, activation).timeline().steps();
+        List<Timeline.Command.StrikeArea> areas = steps.stream().filter(s -> s.command() instanceof Timeline.Command.StrikeArea)
+                .map(s -> (Timeline.Command.StrikeArea) s.command()).toList();
+        assertEquals(GarouContent.GOD_SLAYER_BLOWS + 1, areas.size());
+        assertTrue(areas.subList(0, GarouContent.GOD_SLAYER_BLOWS).stream()
+                .allMatch(a -> a.strikeId().equals(GarouContent.GOD_SLAYER_STORM_STRIKE)));
+        assertEquals(GarouContent.GOD_SLAYER_STRIKE, areas.get(areas.size() - 1).strikeId());
+        // no target needed: it storms whoever is around
+        assertTrue(areas.stream().allMatch(a -> a.horizontalRadius() == GarouContent.GOD_SLAYER_RADIUS));
+        long beats = steps.stream().filter(s -> s.command() instanceof Timeline.Command.Cue c
+                && c.cueId().equals(GarouContent.CUE_GOD_SLAYER_BEAT)).count();
+        assertEquals(GarouContent.GOD_SLAYER_BLOWS, beats, "every blow is seen and heard, landing or not");
+    }
+
+    @Test
+    void aRechargingAbilityIsRejectedUntilItsTickAndOthersAreNotAffected() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        RecordingSink sink = new RecordingSink();
+        state.abilities().cooldown(GarouContent.CROSS_FANG, 100 + GarouContent.CROSS_FANG_COOLDOWN);
+
+        Ability.Activation early = engine.activate(state, GarouContent.CROSS_FANG,
+                new AbilityContext("actor", 150, Optional.of("target"), List.of(), state.powerSetId(), Map.of()), sink);
+        assertEquals(new Ability.Activation.Rejected("ability_recharging"), early);
+        assertInstanceOf(Ability.Activation.Scheduled.class, engine.activate(state, GarouContent.WHIRLWIND,
+                new AbilityContext("actor", 150, Optional.of("target"), List.of(), state.powerSetId(), Map.of()), sink));
+        assertInstanceOf(Ability.Activation.Scheduled.class, engine.activate(state, GarouContent.CROSS_FANG,
+                new AbilityContext("actor", 100 + GarouContent.CROSS_FANG_COOLDOWN, Optional.of("target"), List.of(),
+                        state.powerSetId(), Map.of()), sink));
+    }
+
+    @Test
+    void aSaveThatStillSelectsARetiredFinisherFallsBackToAnAvailableTechnique() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        state.abilities().select(new Id("onepunchcrafts", "ability/garou_uppercut"));
+
+        engine.ensureAvailableSelection(state);
+        assertTrue(engine.isAvailable(state, state.abilities().selectedTechnique()));
+    }
+
+    @Test
+    void normalGarouKeepsMartialArtsAndFormControlsButHidesCosmicPages() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+
+        assertEquals(List.of(0, 1), engine.availablePages(state));
+        List<Id> visible = engine.availablePages(state).stream()
+                .flatMap(page -> engine.availableTechniques(state, page).stream()).toList();
+        assertEquals(8, visible.size(), "4 martial techniques and 4 form controls");
+        assertTrue(visible.containsAll(List.of(GarouContent.GOD_SLAYER, GarouContent.CROSS_FANG,
+                GarouContent.OPPONENT_MODE, GarouContent.COSMIC_FEAR_MODE)));
+        assertTrue(visible.stream().noneMatch(GarouContent.COSMIC_TECHNIQUES::contains));
+        state.tags().add(GarouContent.TAG_ASCENDING);
+        assertEquals(List.of(0, 1), engine.availablePages(state), "the cinematic alone must not unlock cosmic moves");
+        state.tags().add(GarouContent.TAG_COSMIC);
+        assertEquals(List.of(0, 1, 2, 3), engine.availablePages(state));
+        for (Id technique : GarouContent.COSMIC_TECHNIQUES) assertTrue(engine.isAvailable(state, technique));
+    }
+
+    @Test
+    void theServerRejectsEveryLockedCosmicMoveBeforeItSchedulesAnyEffects() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        RecordingSink sink = new RecordingSink();
+        for (Id technique : GarouContent.COSMIC_TECHNIQUES) {
+            assertThrows(IllegalArgumentException.class, () -> engine.select(state, technique));
+            assertInstanceOf(Ability.Activation.Rejected.class, engine.activate(state, technique, context(state), sink));
+        }
+        // Simulate a selection restored by an older save or stale client state.
+        state.abilities().select(GarouContent.NUCLEAR_FISSION);
+        assertFalse(engine.primaryAttack(state, context(state), sink));
+        assertTrue(state.abilities().running().isEmpty());
+        assertTrue(sink.emissions.isEmpty());
+        assertTrue(sink.strikes.isEmpty());
+    }
+
+    @Test
+    void leavingCosmicFormRepairsSelectionAndCannotSwapBackToALockedMove() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        state.tags().add(GarouContent.TAG_COSMIC);
+        engine.select(state, GarouContent.NUCLEAR_FISSION);
+        state.tags().remove(GarouContent.TAG_COSMIC);
+        engine.tick(state, 12, new RecordingSink());
+        assertEquals(GarouContent.FLOWING_WATER, state.abilities().selectedTechnique());
+        assertEquals(0, state.abilities().selectedPage());
+        assertEquals(GarouContent.FLOWING_WATER, engine.swapPrevious(state));
+    }
+
+    @Test
+    void pageAndTechniqueCyclingSkipUnavailableCosmicSlotsInBothDirections() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        for (int direction : new int[]{1, -1}) {
+            for (int i = 0; i < 10; i++) {
+                engine.selectPage(state, direction);
+                assertTrue(state.abilities().selectedPage() < 2);
+                for (int slot = 0; slot < 10; slot++) {
+                    Id selected = engine.selectRelative(state, direction);
+                    assertFalse(GarouContent.COSMIC_TECHNIQUES.contains(selected));
+                }
+            }
+        }
+    }
+
+    @Test
+    void savedSelectionUsesTheCurrentCanonicalPageAfterPageReorganization() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        state.tags().add(GarouContent.TAG_COSMIC);
+        state.abilities().restoreSelection(GarouContent.GAMMA_RAY_BURST, GarouContent.FLOWING_WATER, 2);
+        engine.tick(state, 12, new RecordingSink());
+        assertEquals(GarouContent.GAMMA_RAY_BURST, state.abilities().selectedTechnique());
+        assertEquals(3, state.abilities().selectedPage());
+    }
+
+    @Test
+    void selectionRepairPreservesAnAvailablePreviousTechnique() {
+        PowerRegistries registries = new PowerRegistries();
+        GarouContent.register(registries);
+        registries.freeze();
+        PowerEngine engine = new PowerEngine(registries);
+        PowerState state = new PowerState();
+        engine.assign(state, GarouContent.POWER_SET);
+        state.tags().add(GarouContent.TAG_COSMIC);
+        engine.select(state, GarouContent.WHIRLWIND);
+        engine.select(state, GarouContent.NUCLEAR_FISSION);
+        state.tags().remove(GarouContent.TAG_COSMIC);
+        engine.tick(state, 12, new RecordingSink());
+        assertEquals(GarouContent.FLOWING_WATER, state.abilities().selectedTechnique());
+        assertEquals(GarouContent.WHIRLWIND, engine.swapPrevious(state));
     }
 
     private static AbilityContext context(PowerState state) {

@@ -19,7 +19,12 @@ uniform vec2 OutSize;
 
 uniform vec3 BlastRel;
 uniform float Scale;
+// x: actual destruction radius, y: depth clamped to the world floor
+uniform vec2 Crater;
+uniform vec3 SunDir;
 uniform float Age;
+// x: updraft activity, y: circulation activity, shared with the server field
+uniform vec2 Flow;
 // x: height of the fireball/cap centre, y: its radius, z: heat (1 white-hot .. 0 cold), w: unused
 uniform vec4 Fireball;
 // x: shock radius, y: condensation shell opacity, z: distortion strength, w: unused
@@ -29,12 +34,12 @@ uniform vec4 Cloud;
 // x: ground surge radius, y: its strength
 uniform vec2 Surge;
 uniform float SkyLight;
+// 1: full detail; lower when the frame is over budget (NuclearBlastRenderer adapts it as it runs)
+uniform float Quality;
 
 in vec2 texCoord;
 out vec4 fragColor;
 
-// where the light comes from: high in the sky, from one side
-const vec3 SUN = vec3(0.45, 0.78, 0.43);
 // turns the noise off the world's axes, so its lattice never shows as little cubes
 const mat3 TURN = mat3(0.00, 0.80, 0.60, -0.80, 0.36, -0.48, -0.60, -0.48, 0.64);
 
@@ -74,6 +79,9 @@ vec3 heatColour(float h) {
  */
 float shape(vec3 p, out float head, out float collar) {
     float rho = length(p.xz);
+    // Root the dust in the excavated bowl rather than the old surface plane.
+    float bowl = -min(Crater.y, Crater.x * 0.32 * max(0.0, 1.0 - rho * rho / max(Crater.x * Crater.x, 1.0)));
+    float groundY = p.y - bowl;
     float capH = Fireball.x;
     float capR = max(Fireball.y, 0.01);
     vec3 c = p - vec3(0.0, capH, 0.0);
@@ -87,7 +95,7 @@ float shape(vec3 p, out float head, out float collar) {
     head = mix(ball, max(ring, dome), flatten);
 
     // the stem, wide where it leaves the ground, narrowing under the cap
-    float stemR = Scale * 0.26 * (1.0 + 0.9 * exp(-max(p.y, 0.0) / (Scale * 0.12)));
+    float stemR = Scale * 0.26 * (1.0 + 0.9 * exp(-max(groundY, 0.0) / (Scale * 0.12)));
     // it flares as it is drawn up into the cap
     stemR *= 1.0 + 1.6 * smoothstep(capH - capR * 1.1, capH - capR * 0.1, p.y);
     // (fading in by thinning, so that a stem not yet there is outside everywhere, not on the edge)
@@ -101,7 +109,7 @@ float shape(vec3 p, out float head, out float collar) {
     float front = (rho - Surge.x) / (Scale * 0.3);
     float wall = exp(-front * front) + 0.5 * behind;
     float pile = exp(-rho / (Scale * 0.6));
-    float surge = Surge.y * (0.8 * wall * exp(-max(p.y, 0.0) / skirtH) + 0.8 * pile * exp(-max(p.y, 0.0) / (Scale * 0.2))) - 0.45;
+    float surge = Surge.y * (0.8 * wall * exp(-max(groundY, 0.0) / skirtH) + 0.8 * pile * exp(-max(groundY, 0.0) / (Scale * 0.2))) - 0.45;
 
     // the condensation collar: a white ring that forms around the stem as the cap rises, then fades
     float collarAge = smoothstep(2.0, 3.5, Age) * (1.0 - smoothstep(7.0, 11.0, Age));
@@ -110,7 +118,7 @@ float shape(vec3 p, out float head, out float collar) {
             ? 0.7 * (1.0 - length(vec2(rho - collarR, (p.y - capH * 0.52) * 2.2)) / (capR * 0.16)) - (1.0 - collarAge) * 1.5
             : -1.0;
 
-    return max(max(head, collar), max(stem, surge));
+    return min(max(max(head, collar), max(stem, surge)), groundY / (Scale * 0.08) + 0.15);
 }
 
 void main() {
@@ -128,15 +136,21 @@ void main() {
     // the box around everything that can be in the cloud
     float capTop = Fireball.x + Fireball.y * 1.1;
     float halfW = max(max(Fireball.y * 1.25, Surge.x + Scale * 0.6), Scale * 0.3);
-    vec3 lo = BlastRel + vec3(-halfW, -Scale * 0.05, -halfW);
+    vec3 lo = BlastRel + vec3(-halfW, -Crater.y - Scale * 0.05, -halfW);
     vec3 hi = BlastRel + vec3(halfW, capTop, halfW);
-    vec3 inv = 1.0 / rd;
-    vec3 t0s = (lo) * inv;
-    vec3 t1s = (hi) * inv;
-    vec3 tmin = min(t0s, t1s);
-    vec3 tmax = max(t0s, t1s);
-    float t0 = max(max(max(tmin.x, tmin.y), tmin.z), 0.0);
-    float t1 = min(min(min(tmax.x, tmax.y), tmax.z), sceneDist);
+    // Parallel rays are common at cardinal view angles. Avoid both division by zero and 0*Inf.
+    float t0 = 0.0;
+    float t1 = sceneDist;
+    for (int axis = 0; axis < 3; axis++) {
+        if (abs(rd[axis]) < 1e-7) {
+            if (lo[axis] > 0.0 || hi[axis] < 0.0) { t1 = -1.0; break; }
+        } else {
+            float nearPlane = lo[axis] / rd[axis];
+            float farPlane = hi[axis] / rd[axis];
+            t0 = max(t0, min(nearPlane, farPlane));
+            t1 = min(t1, max(nearPlane, farPlane));
+        }
+    }
 
     // condensation shell: its near side goes over the cloud, its far side under it
     float shellNear = -1.0, shellFar = -1.0, shellA = 0.0, shellB = 0.0;
@@ -169,11 +183,15 @@ void main() {
         float len = t1 - t0;
         // as many steps as the stretch deserves on screen: few for a far, small cloud
         float pixels = len / max(t0, 1.0) * OutSize.y;
-        int steps = int(clamp(pixels / 6.0, 10.0, 20.0));
+        float quality = clamp(Quality, 0.0, 1.0);
+        int steps = int(clamp(pixels / 6.0, mix(6.0, 10.0, quality), mix(10.0, 20.0, quality)));
         // but never coarser than a twentieth of the blast's size: in smoke this dense a coarse step
         // is opaque on its own, and one sample then decides the whole pixel (bands, weave). Empty
         // air is strided over and dense smoke ends the march early, so the extra steps stay cheap
-        float dt = min(len / float(steps), Scale * 0.07);
+        // Cover the complete interval even across a mature cap's widest diagonal.
+        // The old 48 * 0.07 * Scale limit could stop before reaching the far-side material.
+        int maxSteps = int(mix(26.0, 48.0, quality));
+        float dt = max(min(len / float(steps), Scale * 0.07), len / (float(maxSteps) - 4.0));
         // ordered 2x2 dither of where the steps fall: the composite's 3x3 tent filter (weights 1-2-1)
         // averages a 2-periodic pattern exactly, so the four offsets merge into one smooth result
         // with nothing left of the pattern (a noise dither made for temporal accumulation, which
@@ -184,10 +202,13 @@ void main() {
         // dense: a few dozen blocks of cloud already hide what is behind it
         float sigma = 26.0 / Scale;
         float noiseScale = 1.0 / (Scale * 0.22);
-        bool detailed = t0 < Scale * 12.0;
-        vec3 flow = vec3(0.0, -Age * 0.10, Age * 0.025);
+        bool detailed = t0 < Scale * mix(4.0, 12.0, quality);
+        // Integrate the slowing flow: noise follows material instead of sliding uniformly upwards.
+        float flowTime = 30.0 * (1.0 - exp(-Age / 30.0));
+        float rollAngle = flowTime * 0.20 * Cloud.z * (1.0 + Flow.y * 0.3);
+        vec2 rollCS = vec2(cos(rollAngle), sin(rollAngle));
         vec3 fireCentre = vec3(0.0, Fireball.x, 0.0);
-        vec3 lightDir = normalize(SUN);
+        vec3 lightDir = normalize(SunDir);
         // at night the cloud is still seen: by the moon, and by its own fire
         float ambient = 0.28 + 0.62 * SkyLight;
         vec3 skyFill = vec3(0.32, 0.36, 0.44) * ambient;
@@ -203,7 +224,7 @@ void main() {
 
         float dtCur = dt;
         for (int i = 0; i < 48; i++) {
-            if (trans < 0.02 || t > t1) break;
+            if (i >= maxSteps || trans < 0.02 || t > t1) break;
             vec3 p = t * rd - BlastRel;
             float head, collar;
             float s = shape(p, head, collar);
@@ -211,10 +232,27 @@ void main() {
             if (s < -0.6) {
                 // far outside the cloud: stride over the empty air (the shape is a rough distance in
                 // units of the cloud's size, so a stride proportional to it cannot jump over much)
-                step = dtCur * min(1.0 + (-0.6 - s) * 8.0, 8.0);
+                // shape() is a density envelope, not a conservative distance field.
+                // Large strides here could jump over a thin cap or condensation collar.
+                step = dtCur;
             } else if (s > -0.5) {
                 // big round lobes make the outline (a cauliflower, not wisps); small ones roughen it
-                vec3 q = TURN * (p * noiseScale) + flow;
+                float rho = length(p.xz);
+                vec2 radial = p.xz / max(rho, 0.01);
+                vec2 section = vec2(rho - Fireball.y * 0.6, (p.y - Fireball.x) * 1.35);
+                // Backtrace the cap's toroidal roll: up inside, outward across the top, down outside.
+                vec2 rolled = vec2(rollCS.x * section.x - rollCS.y * section.y,
+                                   rollCS.y * section.x + rollCS.x * section.y);
+                vec3 capMaterial = vec3(radial.x * (Fireball.y * 0.6 + rolled.x),
+                        Fireball.x + rolled.y / 1.35, radial.y * (Fireball.y * 0.6 + rolled.x));
+                float headWeight = smoothstep(-0.3, 0.2, head) * Cloud.z;
+                vec3 columnMaterial = p;
+                columnMaterial.y -= Scale * flowTime * 0.045;
+                // Converging dust feeds the stem from a widening footprint.
+                columnMaterial.xz *= 1.0 + Flow.x * (1.0 - smoothstep(0.0, Scale * 0.6, p.y)) * 0.25;
+                vec3 material = mix(columnMaterial, capMaterial, headWeight);
+                vec3 q = TURN * (material * noiseScale);
+                q += vec3(0.0, 0.0, flowTime * 0.018 * (1.0 + Flow.y));
                 float lump = noise3(q);
                 float lobe = 1.0 - abs(2.0 * lump - 1.0);
                 float base = (s + (lobe - 0.45) * 0.55) * 3.4;
@@ -232,7 +270,8 @@ void main() {
                     float powder = 1.0 - exp(-dens * 3.0);
                     vec3 c = p - fireCentre;
                     float up = clamp(0.5 + 0.5 * normalize(c + vec3(0.0, Scale * 0.2, 0.0)).y, 0.0, 1.0);
-                    float ground = exp(-max(p.y, 0.0) / (Scale * 0.15));
+                    float bowl = -min(Crater.y, Crater.x * 0.32 * max(0.0, 1.0 - dot(p.xz, p.xz) / max(Crater.x * Crater.x, 1.0)));
+                    float ground = exp(-max(p.y - bowl, 0.0) / (Scale * 0.15));
                     float r2 = dot(c, c) / max(Fireball.y * Fireball.y, 1.0);
                     float inHead = smoothstep(-0.4, 0.1, head);
                     vec3 albedo = mix(dustTint, capTint, inHead) * (1.0 - 0.15 * ground) * (0.8 + 0.35 * lobe);
@@ -242,7 +281,7 @@ void main() {
                     // and the hot column feeding it
                     float fire = Fireball.z * exp(-r2 * 0.55) * (0.6 + 0.8 * lump) * inHead;
                     float folds = burn * inHead * smoothstep(0.5, 0.85, lump * 0.7 + fray * 0.3) * (1.0 - sunT * 0.7) * exp(-r2 * 0.6);
-                    float under = burn * 0.5 * inHead * smoothstep(0.2, -0.7, c.y / max(Fireball.y, 1.0)) * exp(-r2 * 0.5);
+                    float under = burn * 0.5 * inHead * (1.0 - smoothstep(-0.7, 0.2, c.y / max(Fireball.y, 1.0))) * exp(-r2 * 0.5);
                     float column = columnAge * smoothstep(0.0, 0.5, s) * (1.0 - inHead) * (0.5 + lump);
                     vec3 emit = emberCol * (folds * 1.6 + under + column);
                     if (fire > 0.01) emit += heatColour(min(fire, 1.0)) * fire * 1.4;

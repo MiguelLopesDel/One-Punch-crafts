@@ -92,6 +92,8 @@ public final class GarouPostChainHandler {
                         exposure = Math.max(exposure, 0.22f * fade);
                 }
                 case com.onepunchcrafts.network.packet.GarouVfxPacket.COSMIC_FEAR_BURST -> {
+                    bodyDistort = Math.max(bodyDistort, 0.045f * fade * proximity);
+                    aberration = Math.max(aberration, 4.0f * fade * proximity);
                     exposure = Math.max(exposure, 0.27f * fade * proximity);
                     ripple = 0.042f * fade * proximity;
                     starfield = Math.max(starfield, 0.32f * fade);

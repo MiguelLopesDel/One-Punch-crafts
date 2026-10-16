@@ -1,8 +1,8 @@
-package com.onepunchcrafts.client.render;
+package com.onepunchcrafts.common.nuclear;
 
 import org.junit.jupiter.api.Test;
 
-import static com.onepunchcrafts.client.render.NuclearBlastTimeline.*;
+import static com.onepunchcrafts.common.nuclear.NuclearBlastTimeline.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 

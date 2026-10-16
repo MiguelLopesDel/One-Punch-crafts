@@ -21,6 +21,15 @@ import com.onepunchcrafts.runtime.combat.BorosMitigationInterceptor;
 
 /** VanillaOutbound Adapter: the sole runtime owner of hurt()/fallback mutation. */
 public final class MinecraftDamageAdapter implements DamageTarget, DamageApplier {
+    private record ActiveStrike(ServerPlayer attacker, LivingEntity target, DamageSpec spec) {}
+    private static final ThreadLocal<ActiveStrike> ACTIVE_STRIKE = new ThreadLocal<>();
+
+    /** Vanilla uses player_attack for many techniques; retain the exact move during synchronous hurt. */
+    static DamageSpec activeStrike(LivingEntity attacker, LivingEntity target) {
+        ActiveStrike active = ACTIVE_STRIKE.get();
+        return active != null && active.attacker == attacker && active.target == target ? active.spec : null;
+    }
+
     private final ServerPlayer attacker;
     private final LivingEntity target;
 
@@ -46,8 +55,15 @@ public final class MinecraftDamageAdapter implements DamageTarget, DamageApplier
         double before = target.getHealth();
         if (context.spec().iFramePolicy() == DamageSpec.IFramePolicy.IGNORE) target.invulnerableTime = 0;
         if (context.spec().tier() == DamageTier.SERIOUS) target.setSecondsOnFire(60);
-        boolean accepted = target.hurt(source(context.spec()), (float) context.spec().amount());
-        return result(before, accepted ? Method.NORMAL : Method.DENIED);
+        ActiveStrike previous = ACTIVE_STRIKE.get();
+        ACTIVE_STRIKE.set(new ActiveStrike(attacker, target, context.spec()));
+        try {
+            boolean accepted = target.hurt(source(context.spec()), (float) context.spec().amount());
+            return result(before, accepted ? Method.NORMAL : Method.DENIED);
+        } finally {
+            if (previous == null) ACTIVE_STRIKE.remove();
+            else ACTIVE_STRIKE.set(previous);
+        }
     }
 
     @Override public ApplyResult force(DamageContext context, ApplyResult deniedResult) {

@@ -27,11 +27,13 @@ import java.util.Map;
  * the game can be replayed through the same shaders outside it. On the first blast of a session,
  * at a few ages, it writes to {@code run/nuclear-capture/<age>/}: the frame and the depth buffer the
  * chain reads (depth as raw floats), the volume pass's output, the finished frame, and every
- * uniform. Never runs in a released build.
+ * uniform. Never runs in a released build, and in development only when asked for with
+ * {@code -Donepunchcrafts.nuclearCapture=true}: reading the whole frame and depth back from the GPU
+ * and encoding them on the render thread freezes the game for a moment, three times.
  */
 final class NuclearBlastCapture {
     private static final float[] AGES = {0.5f, 2f, 6f};
-    private static final boolean ENABLED = !FMLEnvironment.production;
+    private static final boolean ENABLED = !FMLEnvironment.production && Boolean.getBoolean("onepunchcrafts.nuclearCapture");
     private static int next;
     private static boolean done;
     private static Path pending;

@@ -51,6 +51,30 @@ public final class GarouVfxRenderer {
                                  float scale, int style, int lifeTicks) {
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) return;
+        if (style == GarouVfxPacket.WIND_SLASH_LEFT || style == GarouVfxPacket.WIND_SLASH_RIGHT
+                || style == GarouVfxPacket.WIND_SLASH_LEVEL) {
+            WhirlwindRenderer.cut(casterId, origin, direction, scale, style);
+            return;
+        }
+        if (style >= GarouVfxPacket.GRAVITY_CHARGE && style <= GarouVfxPacket.GRAVITY_COLLAPSE) {
+            GravityWellRenderer.event(casterId, origin, style, lifeTicks, scale);
+            if (style == GarouVfxPacket.GRAVITY_COLLAPSE) addScreenShake(minecraft, origin, GarouVfxPacket.GRAVITY_KNUCKLE, 1.4f, lifeTicks);
+            return;
+        }
+        if (style >= GarouVfxPacket.CROSS_FANG_FLOW && style <= GarouVfxPacket.CROSS_FANG_DEFLECT) {
+            CrossFangRenderer.event(casterId, origin, direction, scale, style);
+            // a short kick on every blow marks the assault's rhythm
+            addScreenShake(minecraft, origin, style, scale, lifeTicks);
+            return;
+        }
+        if (style >= GarouVfxPacket.GOD_SLAYER_STORM && style <= GarouVfxPacket.GOD_SLAYER_BROKEN) {
+            GodSlayerRenderer.event(casterId, origin, direction, scale, style, lifeTicks);
+            addScreenShake(minecraft, origin, style, style == GarouVfxPacket.GOD_SLAYER_BEAT ? 1 : scale / 4f, lifeTicks);
+            return;
+        }
+        // the fangs converge on the real impact; a whiff already played its own
+        if (style == GarouVfxPacket.CROSS_FANG && CrossFangRenderer.impact(casterId, origin)) return;
+        if (style == GarouVfxPacket.WHIRLWIND_CUTS) WhirlwindRenderer.start(casterId, lifeTicks);
         Vec3 safeDirection = direction.lengthSqr() < 1.0e-5 ? new Vec3(0, 0, 1) : direction.normalize();
         if (style == GarouVfxPacket.COSMIC_ASCENSION) {
             GarouAscensionCinematic.start(casterId, origin, safeDirection);
@@ -60,11 +84,16 @@ public final class GarouVfxRenderer {
         if (style == GarouVfxPacket.COSMIC_AWAKENING) GarouAscensionCinematic.release(casterId);
         if (style == GarouVfxPacket.COSMIC_AURA)
             EFFECTS.removeIf(effect -> effect.casterId == casterId && effect.style == style);
+        if (style == GarouVfxPacket.COSMIC_END)
+            EFFECTS.removeIf(effect -> effect.casterId == casterId && effect.style == GarouVfxPacket.COSMIC_AURA);
         // A bursty fight must never turn into an unbounded render list.
         if (EFFECTS.size() > 96) EFFECTS.remove(0);
         EFFECTS.add(new Effect(casterId, origin, safeDirection, Math.max(0.1f, scale), style,
                 Math.max(1, lifeTicks), minecraft.level.getGameTime()));
-        CosmicGarouBodyRenderer.noteAction(casterId, style);
+        if (style == GarouVfxPacket.WATER_COMBO || style == GarouVfxPacket.JAB_IMPACT
+                || style == GarouVfxPacket.MARTIAL_FLOW)
+            WaterStreamRenderer.start(casterId, style == GarouVfxPacket.JAB_IMPACT ? 8 : lifeTicks,
+                    style != GarouVfxPacket.MARTIAL_FLOW);
         addScreenShake(minecraft, origin, style, scale, lifeTicks);
     }
 
@@ -129,6 +158,9 @@ public final class GarouVfxRenderer {
     private static void addScreenShake(Minecraft minecraft, Vec3 origin, int style, float scale, int lifeTicks) {
         float force = switch (style) {
             case GarouVfxPacket.CROSS_IMPACT, GarouVfxPacket.UPPERCUT_IMPACT -> 0.9f;
+            case GarouVfxPacket.CROSS_FANG_WATER_HIT, GarouVfxPacket.CROSS_FANG_CUT_HIT -> 0.45f;
+            case GarouVfxPacket.GOD_SLAYER_BEAT -> 0.25f;
+            case GarouVfxPacket.GOD_SLAYER_FINISH -> 1.6f;
             case GarouVfxPacket.CROSS_FANG, GarouVfxPacket.GOD_SLAYER -> 1.8f;
             case GarouVfxPacket.NUCLEAR_FISSION, GarouVfxPacket.NUCLEAR_GRAVITY_IMPACT -> 3.7f;
             case GarouVfxPacket.GAMMA_IMPACT, GarouVfxPacket.GAMMA_BEAM -> 5.4f;
@@ -169,7 +201,7 @@ public final class GarouVfxRenderer {
                 if (age < 0 || age > effect.lifeTicks) continue;
                 Vec3 center = attachedPosition(minecraft, effect, event.getPartialTick());
                 switch (effect.style) {
-                    case GarouVfxPacket.MARTIAL_FLOW -> martialFlow(batch, effect, center, age);
+                    case GarouVfxPacket.MARTIAL_FLOW -> { /* Posed water ribbons render with the player. */ }
                     case GarouVfxPacket.ADAPTATION -> adaptation(batch, effect, center, age);
                     case GarouVfxPacket.MONSTERIZE -> monsterize(batch, effect, center, age);
                     case GarouVfxPacket.COSMIC_AWAKENING -> cosmicAwakening(batch, effect, center, age);
@@ -178,12 +210,12 @@ public final class GarouVfxRenderer {
                     // than a precise silhouette; the packet still remains as
                     // the remote player's form-state signal.
                     case GarouVfxPacket.COSMIC_AURA -> { }
-                    case GarouVfxPacket.HERO_HUNTER_DASH -> heroHunterDash(batch, effect, age);
+                    case GarouVfxPacket.MARTIAL_APPROACH -> martialApproach(batch, effect, age);
                     case GarouVfxPacket.GAMMA_CHARGE -> gammaCharge(batch, effect, center, age);
                     case GarouVfxPacket.GAMMA_BEAM -> gammaBeam(batch, effect, age);
                     case GarouVfxPacket.JAB_IMPACT -> jabImpact(batch, effect, center, age);
-                    case GarouVfxPacket.WATER_COMBO -> waterCombo(batch, effect, center, age);
-                    case GarouVfxPacket.WHIRLWIND_CUTS -> whirlwindCuts(batch, effect, center, age);
+                    case GarouVfxPacket.WATER_COMBO -> { /* Posed water ribbons render with the player. */ }
+                    case GarouVfxPacket.WHIRLWIND_CUTS -> { /* Cutting planes render from posed wrists. */ }
                     case GarouVfxPacket.CROSS_IMPACT -> crossImpact(batch, effect, center, age);
                     case GarouVfxPacket.SIDE_KICK_IMPACT -> sideKickImpact(batch, effect, center, age);
                     case GarouVfxPacket.UPPERCUT_IMPACT -> uppercutImpact(batch, effect, center, age);
@@ -197,7 +229,7 @@ public final class GarouVfxRenderer {
                     case GarouVfxPacket.GRAVITY_KNUCKLE -> gravityKnuckle(batch, effect, center, age);
                     case GarouVfxPacket.PORTAL, GarouVfxPacket.PORTAL_STRIKE -> portal(batch, effect, center, age, false);
                     case GarouVfxPacket.PORTAL_COMBO -> portal(batch, effect, center, age, true);
-                    case GarouVfxPacket.COSMIC_FEAR_BURST -> cosmicFearBurst(batch, effect, center, age);
+                    case GarouVfxPacket.COSMIC_FEAR_BURST -> { /* Dedicated depth-tested shader pass below. */ }
                     case GarouVfxPacket.GAMMA_IMPACT -> gammaImpact(batch, effect, center, age);
                     case GarouVfxPacket.COPIED_SERIOUS -> copiedSerious(batch, effect, center, age);
                     case GarouVfxPacket.COSMIC_CALAMITY -> cosmicCalamity(batch, effect, center, age);
@@ -208,6 +240,16 @@ public final class GarouVfxRenderer {
                 }
             }
         }
+        var poses=event.getPoseStack();
+        Vec3 camera=event.getCamera().getPosition();
+        poses.pushPose();
+        poses.translate(-camera.x,-camera.y,-camera.z);
+        for (Effect effect : EFFECTS) {
+            float age=now-effect.started+event.getPartialTick();
+            if(effect.style==GarouVfxPacket.COSMIC_FEAR_BURST && age>=0 && age<=effect.lifeTicks)
+                CosmicRayBurstRenderer.draw(poses,effect.origin,effect.direction,age,effect.lifeTicks,effect.scale);
+        }
+        poses.popPose();
     }
 
     private static Vec3 attachedPosition(Minecraft minecraft, Effect effect, float partialTick) {
@@ -216,23 +258,6 @@ public final class GarouVfxRenderer {
                 && effect.style != GarouVfxPacket.GAMMA_CHARGE) return effect.origin;
         Entity entity = minecraft.level.getEntity(effect.casterId);
         return entity == null ? effect.origin : entity.getPosition(partialTick).add(0, entity.getBbHeight() * 0.56, 0);
-    }
-
-    private static void martialFlow(VfxQuadBatch batch, Effect effect, Vec3 center, float age) {
-        float fade = fade(effect, age);
-        Vec3 side = stableSide(effect.direction);
-        Vec3 up = side.cross(effect.direction).normalize();
-        float radius = effect.scale * (0.52f + age * 0.15f);
-        arc(batch, center, side, up, radius, 0.035f, -1.05 + age * 0.8, 2.2,
-                13, CYAN, 0.82f * fade);
-        arc(batch, center.add(effect.direction.scale(-0.12)), side, up, radius * 0.74f, 0.018f,
-                1.8 - age * 1.1, 1.7, 10, STAR, 0.72f * fade);
-        for (int i = 0; i < 7; i++) {
-            float seed = hash(seed(effect, i));
-            Vec3 ray = side.scale(seed - 0.5).add(up.scale(hash(seed(effect, i + 11)) - 0.5)).normalize();
-            batch.strip(center.add(ray.scale(radius * 0.32)), center.add(ray.scale(radius * (0.70 + seed * 0.55))),
-                    0.012f, CYAN[0], CYAN[1], CYAN[2], 0.3f * fade);
-        }
     }
 
     private static void adaptation(VfxQuadBatch batch, Effect effect, Vec3 center, float age) {
@@ -304,7 +329,7 @@ public final class GarouVfxRenderer {
         }
     }
 
-    private static void heroHunterDash(VfxQuadBatch batch, Effect effect, float age) {
+    private static void martialApproach(VfxQuadBatch batch, Effect effect, float age) {
         float fade = fade(effect, age);
         double length = Math.max(1.0, effect.scale);
         Vec3 end = effect.origin.add(effect.direction.scale(length));
@@ -382,21 +407,6 @@ public final class GarouVfxRenderer {
     }
 
     /** Smooth, almost liquid redirection lines — intentionally unlike the dry Whirlwind cuts. */
-    private static void waterCombo(VfxQuadBatch batch, Effect effect, Vec3 center, float age) {
-        float fade = fade(effect, age);
-        Vec3 side = stableSide(effect.direction);
-        Vec3 up = side.cross(effect.direction).normalize();
-        for (int line = 0; line < 4; line++) {
-            float delay = line * 2.8f;
-            if (age < delay) continue;
-            float p = Mth.clamp((age - delay) / 5.0f, 0, 1);
-            float radius = 0.45f + line * 0.16f;
-            arc(batch, center.add(effect.direction.scale(-0.15 + line * 0.04)), side, up, radius,
-                    0.018f, -1.4 + line * 1.2 + p * 1.8, 1.65, 14,
-                    line % 2 == 0 ? CYAN : STAR, (0.70f - line * 0.1f) * (1 - p * 0.3f) * fade);
-        }
-    }
-
     private static void whirlwindCuts(VfxQuadBatch batch, Effect effect, Vec3 center, float age) {
         float fade = fade(effect, age);
         Vec3 side = stableSide(effect.direction);
@@ -547,18 +557,6 @@ public final class GarouVfxRenderer {
             batch.strip(rim, center.add(effect.direction.scale((hash(seed(effect, i + 20)) - 0.5) * 0.14)), 0.012f,
                     BLUE[0], BLUE[1], BLUE[2], 0.26f * fade);
         }
-    }
-
-    private static void cosmicFearBurst(VfxQuadBatch batch, Effect effect, Vec3 center, float age) {
-        float fade = fade(effect, age);
-        Vec3 side = stableSide(effect.direction);
-        Vec3 up = side.cross(effect.direction).normalize();
-        float radius = effect.scale * (0.25f + age * 0.22f);
-        batch.ring(center, side, up, radius, 0.045f, 36, STAR[0], STAR[1], STAR[2], 0.58f * fade, 0);
-        batch.ring(center, effect.direction, up, radius * 0.85f, 0.026f, 30,
-                VIOLET[0], VIOLET[1], VIOLET[2], 0.42f * fade, age * 0.25f);
-        batch.ring(center, side, effect.direction, radius * 0.64f, 0.018f, 26,
-                BLUE[0], BLUE[1], BLUE[2], 0.30f * fade, -age * 0.32f);
     }
 
     private static void gammaImpact(VfxQuadBatch batch, Effect effect, Vec3 center, float age) {

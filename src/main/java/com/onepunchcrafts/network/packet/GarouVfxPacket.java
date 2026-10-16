@@ -18,7 +18,7 @@ public final class GarouVfxPacket {
     public static final int MONSTERIZE = 2;
     public static final int COSMIC_AWAKENING = 3;
     public static final int COSMIC_AURA = 4;
-    public static final int HERO_HUNTER_DASH = 5;
+    public static final int MARTIAL_APPROACH = 5;
     public static final int GAMMA_CHARGE = 6;
     public static final int GAMMA_BEAM = 7;
     public static final int JAB_IMPACT = 8;
@@ -48,6 +48,35 @@ public final class GarouVfxPacket {
     public static final int STRIKE_TRAIL = 31;
     /** Starts the transformation cinematic; the later {@link #COSMIC_AWAKENING} marks its delivery. */
     public static final int COSMIC_ASCENSION = 32;
+
+    public static final int WIND_SLASH_LEFT = 33;
+    public static final int WIND_SLASH_RIGHT = 34;
+    public static final int WIND_SLASH_LEVEL = 35;
+    /** Cross Fang: the flowing stance opens (water on the left arm). */
+    public static final int CROSS_FANG_FLOW = 36;
+    /** Cross Fang: the assault starts; scale 1.5 when it pierces (the stance deflected a blow). */
+    public static final int CROSS_FANG_ASSAULT = 37;
+    /** Cross Fang: one assault blow landing, water or wind. */
+    public static final int CROSS_FANG_WATER_HIT = 38;
+    public static final int CROSS_FANG_CUT_HIT = 39;
+    /** Cross Fang: the stance let a blow slide off. */
+    public static final int CROSS_FANG_DEFLECT = 40;
+    /** God Slayer storm: starts around the caster (scale: its radius). */
+    public static final int GOD_SLAYER_STORM = 41;
+    /** God Slayer storm: one blow, landing or not (scale: the blow's index). */
+    public static final int GOD_SLAYER_BEAT = 42;
+    /** God Slayer storm: a blow landing on someone (origin: the contact). */
+    public static final int GOD_SLAYER_HIT = 43;
+    /** God Slayer: the instant blow throwing everyone off (scale: the storm's radius). */
+    public static final int GOD_SLAYER_FINISH = 44;
+    /** God Slayer: the storm was broken by a stronger barrage; it ends at once. */
+    public static final int GOD_SLAYER_BROKEN = 45;
+    /** Gravity Knuckle: the field gathering around the caster's fist (follows the fist; scale: radius). */
+    public static final int GRAVITY_CHARGE = 46;
+    /** Gravity Knuckle: the singularity left where the punch landed (scale: its pull radius). */
+    public static final int GRAVITY_WELL = 47;
+    /** Gravity Knuckle: the singularity imploding (scale: the collapse radius). */
+    public static final int GRAVITY_COLLAPSE = 48;
 
     private static final double BROADCAST_RANGE = 192.0;
 

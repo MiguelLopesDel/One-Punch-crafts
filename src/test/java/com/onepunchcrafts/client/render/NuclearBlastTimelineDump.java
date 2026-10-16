@@ -1,6 +1,7 @@
 package com.onepunchcrafts.client.render;
 
 import com.onepunchcrafts.common.nuclear.NuclearBlast;
+import com.onepunchcrafts.common.nuclear.NuclearBlastTimeline;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -44,10 +45,11 @@ public final class NuclearBlastTimelineDump {
                     num(NuclearBlastTimeline.opacity(a)), num(NuclearBlastTimeline.flatten(a)),
                     num(NuclearBlastTimeline.shockRadius(a, scale)), num(NuclearBlastTimeline.condensation(a)),
                     num(NuclearBlastTimeline.distortion(a)), num(NuclearBlastTimeline.surgeRadius(a, scale)),
-                    num(NuclearBlastTimeline.surge(a)), num(NuclearBlastTimeline.flashTime(a)))).append(']');
+                    num(NuclearBlastTimeline.surge(a)), num(NuclearBlastTimeline.flashTime(a)),
+                    num(NuclearBlastTimeline.updraft(a)), num(NuclearBlastTimeline.circulation(a)))).append(']');
         }
         json.append("],\"ageFields\":[\"capHeight\",\"capRadius\",\"heat\",\"stem\",\"opacity\",\"flatten\",\"shock\","
-                + "\"condensation\",\"distortion\",\"surgeRadius\",\"surge\",\"flashTime\"]");
+                + "\"condensation\",\"distortion\",\"surgeRadius\",\"surge\",\"flashTime\",\"updraft\",\"circulation\"]");
 
         json.append(",\"distances\":[");
         for (int d = 0; d <= MAX_DISTANCE; d += DISTANCE_STEP) {

@@ -1,4 +1,4 @@
-package com.onepunchcrafts.client.render;
+package com.onepunchcrafts.common.nuclear;
 
 /**
  * How a nuclear blast unfolds, in seconds since the detonation and blocks: the sizes and intensities
@@ -83,6 +83,22 @@ public final class NuclearBlastTimeline {
     /** The cloud's opacity: whole until 35 s, then it thins away. */
     public static float opacity(float age) {
         return 1 - smoothstep(35, LIFETIME, age);
+    }
+
+    /** The cloud's visible activity, fading with opacity and time. */
+    public static float activity(float age) {
+        if (age < 0 || age >= LIFETIME) return 0;
+        return opacity(age) * (float) Math.exp(-Math.max(age, 0) / 30);
+    }
+
+    /** The visible dust updraft under the cap. */
+    public static float updraft(float age) {
+        return stem(age) * activity(age);
+    }
+
+    /** The visible cap circulation. */
+    public static float circulation(float age) {
+        return flatten(age) * activity(age);
     }
 
     /** The radius of the shock front while it is still visible. */

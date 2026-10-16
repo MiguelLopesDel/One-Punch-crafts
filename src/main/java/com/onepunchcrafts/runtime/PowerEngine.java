@@ -38,34 +38,78 @@ public final class PowerEngine {
     public Id select(PowerState state, Id techniqueId) {
         PowerSetDefinition powerSet = powerSet(state);
         powerSet.requireTechnique(techniqueId);
-        registries.techniques.require(techniqueId);
+        requireAvailableTechnique(state, techniqueId);
         state.abilities().selectedPage(powerSet.pageOf(techniqueId));
         state.abilities().select(techniqueId);
         return techniqueId;
     }
 
+    /** Canonical page indices are kept stable for persistence and networking. */
+    public List<Id> availableTechniques(PowerState state, int page) {
+        return powerSet(state).techniquePages().get(page).techniques().stream()
+                .filter(id -> isAvailable(state, id)).toList();
+    }
+
+    public List<Integer> availablePages(PowerState state) {
+        return java.util.stream.IntStream.range(0, powerSet(state).techniquePages().size())
+                .filter(page -> !availableTechniques(state, page).isEmpty()).boxed().toList();
+    }
+
+    public boolean isAvailable(PowerState state, Id techniqueId) {
+        if (techniqueId == null || state.powerSetId().equals(PowerState.NONE)) return false;
+        try {
+            Technique technique = requireOwnedTechnique(state, techniqueId);
+            return technique.availableWith(state.tags()::contains);
+        } catch (IllegalArgumentException ignored) { return false; }
+    }
+
+    /** Repair a stale selection after a form ends or an older save restores a locked technique. */
+    public void ensureAvailableSelection(PowerState state) {
+        if (state.powerSetId().equals(PowerState.NONE)) return;
+        if (isAvailable(state, state.abilities().selectedTechnique())) {
+            int page = powerSet(state).pageOf(state.abilities().selectedTechnique());
+            Id previous = state.abilities().previousTechnique();
+            if (previous != null && !isAvailable(state, previous))
+                state.abilities().restoreSelection(state.abilities().selectedTechnique(), null, page);
+            else state.abilities().selectedPage(page);
+            return;
+        }
+        for (int page : availablePages(state)) {
+            Id fallback = availableTechniques(state, page).get(0);
+            Id previous = state.abilities().previousTechnique();
+            if (!isAvailable(state, previous) || fallback.equals(previous)) previous = null;
+            state.abilities().restoreSelection(fallback, previous, page);
+            return;
+        }
+    }
+
     public Id selectRelative(PowerState state, int direction) {
-        PowerSetDefinition powerSet = powerSet(state);
-        List<Id> techniques = powerSet.techniquePages().get(state.abilities().selectedPage()).techniques();
+        ensureAvailableSelection(state);
+        List<Id> techniques = availableTechniques(state, state.abilities().selectedPage());
+        if (techniques.isEmpty()) return state.abilities().selectedTechnique();
         int current = Math.max(0, techniques.indexOf(state.abilities().selectedTechnique()));
         return select(state, techniques.get(Math.floorMod(current + Integer.signum(direction), techniques.size())));
     }
 
     public Id selectPage(PowerState state, int direction) {
-        PowerSetDefinition powerSet = powerSet(state);
-        int page = Math.floorMod(state.abilities().selectedPage() + Integer.signum(direction),
-                powerSet.techniquePages().size());
-        return select(state, powerSet.techniquePages().get(page).techniques().get(0));
+        ensureAvailableSelection(state);
+        List<Integer> pages = availablePages(state);
+        if (pages.isEmpty()) return state.abilities().selectedTechnique();
+        int current = Math.max(0, pages.indexOf(state.abilities().selectedPage()));
+        int page = pages.get(Math.floorMod(current + Integer.signum(direction), pages.size()));
+        return select(state, availableTechniques(state, page).get(0));
     }
 
     public Id swapPrevious(PowerState state) {
+        ensureAvailableSelection(state);
         Id previous = state.abilities().previousTechnique();
-        if (previous == null) return state.abilities().selectedTechnique();
+        if (!isAvailable(state, previous)) return state.abilities().selectedTechnique();
         return select(state, previous);
     }
 
     public boolean primaryAttack(PowerState state, AbilityContext context, ExecutionSink sink) {
         if (state.powerSetId().equals(PowerState.NONE) || state.abilities().selectedTechnique() == null) return false;
+        if (!isAvailable(state, state.abilities().selectedTechnique())) return false;
         Technique technique = requireOwnedTechnique(state, state.abilities().selectedTechnique());
         if (technique.primaryAbility().isEmpty()) return false;
         Ability ability = registries.abilities.require(technique.primaryAbility().orElseThrow());
@@ -79,6 +123,7 @@ public final class PowerEngine {
         Technique technique;
         try { technique = requireOwnedTechnique(state, techniqueId); }
         catch (IllegalArgumentException ignored) { return new Ability.Activation.Rejected("technique_not_owned"); }
+        if (!isAvailable(state, techniqueId)) return new Ability.Activation.Rejected("technique_requires_form");
 
         if (technique.activeAction() instanceof Technique.ActiveAction.Toggle toggle) {
             if (state.tags().contains(toggle.tag())) state.tags().remove(toggle.tag());
@@ -91,6 +136,10 @@ public final class PowerEngine {
             return new Ability.Activation.Rejected("technique_has_no_active_action");
 
         Id abilityId = ((Technique.ActiveAction.Cast) technique.activeAction()).ability();
+        // Only abilities that set a recharge have one; nothing here imposes a global cooldown.
+        if (context.parameters().getOrDefault(AbilityContext.IGNORE_RECHARGE, 0.0) == 0
+                && !state.abilities().isReady(abilityId, context.gameTick()))
+            return new Ability.Activation.Rejected("ability_recharging");
         Ability.Activation activation = registries.abilities.require(abilityId).activate(context);
         if (activation instanceof Ability.Activation.Scheduled scheduled) {
             state.abilities().start(scheduled.timeline(), context.gameTick(), context.primaryTarget().orElse(null),
@@ -101,7 +150,7 @@ public final class PowerEngine {
     }
 
     public double adjust(PowerState state, Id techniqueId, int direction) {
-        Technique technique = requireOwnedTechnique(state, techniqueId);
+        Technique technique = requireAvailableTechnique(state, techniqueId);
         if (!(technique.activeAction() instanceof Technique.ActiveAction.Adjust adjustable)) return Double.NaN;
         double current = state.attributes().base(adjustable.attribute());
         return setAdjustment(state, techniqueId, current + Integer.signum(direction) * adjustable.step());
@@ -109,7 +158,7 @@ public final class PowerEngine {
 
     /** Applies an absolute slider intent, clamped and snapped to the Technique's declared range. */
     public double setAdjustment(PowerState state, Id techniqueId, double requestedValue) {
-        Technique technique = requireOwnedTechnique(state, techniqueId);
+        Technique technique = requireAvailableTechnique(state, techniqueId);
         if (!(technique.activeAction() instanceof Technique.ActiveAction.Adjust adjustable)
                 || !Double.isFinite(requestedValue)) return Double.NaN;
         double bounded = Math.max(adjustable.minimum(), Math.min(adjustable.maximum(), requestedValue));
@@ -122,7 +171,9 @@ public final class PowerEngine {
 
     public void tick(PowerState state, long now, ExecutionSink sink) {
         state.tick(now, sink::effect);
+        ensureAvailableSelection(state);
         state.abilities().tick(now, sink::timeline);
+        ensureAvailableSelection(state);
     }
 
     private PowerSetDefinition powerSet(PowerState state) {
@@ -132,6 +183,13 @@ public final class PowerEngine {
     private Technique requireOwnedTechnique(PowerState state, Id techniqueId) {
         powerSet(state).requireTechnique(techniqueId);
         return registries.techniques.require(techniqueId);
+    }
+
+    private Technique requireAvailableTechnique(PowerState state, Id techniqueId) {
+        Technique technique = requireOwnedTechnique(state, techniqueId);
+        if (!technique.availableWith(state.tags()::contains))
+            throw new IllegalArgumentException("Technique requires a different form: " + techniqueId);
+        return technique;
     }
 
     private void executePlan(PowerState state, AbilityContext context, AttackPlan plan, ExecutionSink sink) {

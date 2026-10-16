@@ -75,4 +75,42 @@ class NuclearBlastTest {
         assertEquals(Integer.MIN_VALUE, NuclearCarver.floorAt(0, 64, 0, 80, 81, 0));
         assertEquals(Integer.MIN_VALUE, NuclearCarver.floorAt(0, 64, 0, 80, 60, 60));
     }
+    @Test
+    void theFirstWaveDoesNotEraseTheWholeChunkItTouches() {
+        double wave = NuclearCarver.waveRadius(200, 1);
+        int touched = 0;
+        for (int x = 0; x < 16; x++)
+            for (int z = 0; z < 16; z++) {
+                int floor = NuclearCarver.floorAtWave(0, 64, 0, 200, wave, x, z);
+                if (Math.hypot(x, z) >= wave) assertEquals(Integer.MIN_VALUE, floor);
+                if (floor != Integer.MIN_VALUE) touched++;
+            }
+        assertTrue(touched > 0 && touched < 256, "the circular wave must cut only part of the first chunk");
+    }
+
+    @Test
+    void movingRimDeepensMonotonicallyAndFinishesAtTheOriginalBowl() {
+        for (int x = -200; x <= 200; x += 7)
+            for (int z = -200; z <= 200; z += 7) {
+                int previous = 64;
+                for (int tick = 0; tick <= NuclearCarver.WAVE_TICKS; tick++) {
+                    int floor = NuclearCarver.floorAtWave(0, 64, 0, 200,
+                            NuclearCarver.waveRadius(200, tick), x, z);
+                    if (floor == Integer.MIN_VALUE) continue;
+                    assertTrue(floor <= previous, "a later wave must never refill an excavated column");
+                    previous = floor;
+                }
+                assertEquals(NuclearCarver.floorAt(0, 64, 0, 200, x, z),
+                        NuclearCarver.floorAtWave(0, 64, 0, 200, 200, x, z));
+            }
+    }
+
+    @Test
+    void movingRimIsIndependentOfChunkBoundariesAndWorldOrigin() {
+        for (int x = -40; x <= 40; x++)
+            for (int z = -40; z <= 40; z++)
+                assertEquals(NuclearCarver.floorAtWave(0, 64, 0, 200, 30, x, z),
+                        NuclearCarver.floorAtWave(-17, 64, 31, 200, 30, x - 17, z + 31));
+    }
+
 }

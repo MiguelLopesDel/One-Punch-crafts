@@ -172,6 +172,27 @@
       "values": [
         0.0
       ]
+    },
+    {
+      "name": "SunDir",
+      "type": "float",
+      "count": 3,
+      "values": [
+        0.45,
+        0.78,
+        0.43
+      ]
+    },
+    {
+      "name": "Cloud",
+      "type": "float",
+      "count": 4,
+      "values": [
+        0.0,
+        0.0,
+        0.0,
+        0.0
+      ]
     }
   ]
 }

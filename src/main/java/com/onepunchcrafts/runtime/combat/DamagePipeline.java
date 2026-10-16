@@ -24,6 +24,7 @@ public final class DamagePipeline {
 
     public DamagePipeline() {
         register(new BorosMitigationInterceptor());
+        register(new GarouCosmicSeriousInterceptor());
     }
 
     public void register(DamageInterceptor interceptor) {

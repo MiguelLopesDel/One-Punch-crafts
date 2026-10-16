@@ -2,6 +2,7 @@ package com.onepunchcrafts.api;
 
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * A selectable combat/control technique. Selection routes two independent
@@ -11,13 +12,29 @@ public record Technique(
         Id id,
         Optional<Id> primaryAbility,
         ActiveAction activeAction,
-        Presentation presentation
+        Presentation presentation,
+        Set<Id> requiredTags,
+        Set<Id> forbiddenTags
 ) {
     public Technique {
         Objects.requireNonNull(id);
         primaryAbility = Objects.requireNonNull(primaryAbility);
         activeAction = Objects.requireNonNull(activeAction);
         presentation = Objects.requireNonNull(presentation);
+        requiredTags = Set.copyOf(requiredTags);
+        forbiddenTags = Set.copyOf(forbiddenTags);
+    }
+
+    public Technique(Id id, Optional<Id> primaryAbility, ActiveAction activeAction, Presentation presentation, Set<Id> requiredTags) {
+        this(id, primaryAbility, activeAction, presentation, requiredTags, Set.of());
+    }
+
+    public boolean availableWith(java.util.function.Predicate<Id> hasTag) {
+        return requiredTags.stream().allMatch(hasTag) && forbiddenTags.stream().noneMatch(hasTag);
+    }
+
+    public Technique(Id id, Optional<Id> primaryAbility, ActiveAction activeAction, Presentation presentation) {
+        this(id, primaryAbility, activeAction, presentation, Set.of());
     }
 
     public static Technique combat(Id id, String nameKey, Id ability,

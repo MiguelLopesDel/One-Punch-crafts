@@ -19,9 +19,9 @@ public final class MinecraftAttributeScale {
     private MinecraftAttributeScale() {}
 
     public static void applyRequiredBounds() {
-        // Boros carries hundreds of millions of health.
-        ensureMaximum(Attributes.MAX_HEALTH,
-                BorosMitigationInterceptor.MAX_HEALTH, "minecraft:generic.max_health");
+        // Boros carries hundreds of millions of health, Cosmic Garou a billion.
+        ensureMaximum(Attributes.MAX_HEALTH, Math.max(BorosMitigationInterceptor.MAX_HEALTH,
+                com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.COSMIC_HEALTH), "minecraft:generic.max_health");
         // Boros' attribute-based melee damage (100k base * up to 8x form scale).
         ensureMaximum(Attributes.ATTACK_DAMAGE, 10_000_000.0, "minecraft:generic.attack_damage");
         // Saitama/Boros adjustable knockback (up to 500, times Boros form scale).

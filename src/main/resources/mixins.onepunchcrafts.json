@@ -12,5 +12,6 @@
   "client": [
     "MixinCamera",
     "MixinGui"
+    ,"MixinGarouFlightTravel"
   ]
 }

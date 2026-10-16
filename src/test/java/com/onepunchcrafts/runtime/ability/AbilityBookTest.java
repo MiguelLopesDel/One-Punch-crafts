@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AbilityBookTest {
     @Test
@@ -27,5 +29,27 @@ class AbilityBookTest {
 
         assertEquals(2, emissions.size());
         assertEquals(normal, ((Timeline.Command.StrikeArea) emissions.get(0).step().command()).strikeId());
+    }
+
+    @Test
+    void aCancelledTimelineFiresNothingMore() {
+        Id strike = Id.parse("onepunchcrafts:strike/garou_god_slayer_storm");
+        Id storm = Id.parse("onepunchcrafts:timeline/garou_god_slayer");
+        Timeline timeline = Timeline.builder(storm, 10)
+                .at(2, new Timeline.Command.StrikeArea(strike, 4, 2))
+                .at(6, new Timeline.Command.StrikeArea(strike, 4, 2))
+                .build();
+        AbilityBook book = new AbilityBook();
+        book.start(timeline, 100, null, List.of(), java.util.Map.of());
+        List<AbilityBook.Emission> emissions = new ArrayList<>();
+        book.tick(103, emissions::add);
+        assertTrue(book.isRunning(storm));
+
+        assertTrue(book.cancel(storm));
+        book.tick(108, emissions::add);
+
+        assertEquals(1, emissions.size());
+        assertFalse(book.isRunning(storm));
+        assertFalse(book.cancel(storm));
     }
 }

@@ -8,30 +8,39 @@ import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 
-/** Minecraft projection for Garou's temporary forms. The combat rules remain in the power runtime. */
+/** Minecraft projection for Garou's physical progression and independent cosmic form. */
 public final class GarouMinecraftSystem {
     private GarouMinecraftSystem() {}
 
     public static void clear(ServerPlayer player) {
-        // Garou currently owns no transient client or movement state.
+        GarouCombatSystem.clear(player);
+        GarouMonsterization.clear(player);
     }
 
     public static void tick(ServerPlayer player) {
         var state = HelpUtility.getSkillData(player).getPowerState();
         if (!state.powerSetId().equals(GarouContent.POWER_SET)) return;
 
+        GarouMonsterization.tick(player);
+        GarouCosmicAwakening.tick(player);
+        GarouVitality.tick(player);
+        int stage = GarouMonsterization.stage(player);
         boolean cosmic = state.tags().contains(GarouContent.TAG_COSMIC);
-        boolean monster = state.tags().contains(GarouContent.TAG_MONSTER);
-        boolean adapted = state.tags().contains(GarouContent.TAG_ADAPTED);
         boolean saitamaMode = state.tags().contains(GarouContent.TAG_MODE_SAITAMA);
         boolean ascending = state.tags().contains(GarouContent.TAG_ASCENDING);
-        set(player, Attributes.MAX_HEALTH, cosmic ? 800 : monster ? 300 : 100);
+        // a change of form keeps the same share of life: no free heal, no sudden near-death
+        double oldMax = player.getMaxHealth();
+        set(player, Attributes.MAX_HEALTH, cosmic ? com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.COSMIC_HEALTH
+                : com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.health(stage));
+        if (player.getMaxHealth() != oldMax && player.isAlive())
+            player.setHealth((float) com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.rescaledHealth(
+                    player.getHealth(), oldMax, player.getMaxHealth()));
         if (player.getHealth() > player.getMaxHealth()) player.setHealth(player.getMaxHealth());
         // Rooted for the ascension: walking is zeroed here, jumping and turning by the caster's client.
-        set(player, Attributes.MOVEMENT_SPEED, ascending ? 0 : cosmic ? 0.24 : monster ? 0.19 : 0.145);
+        set(player, Attributes.MOVEMENT_SPEED, ascending ? 0 : cosmic ? 0.24 : com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.speed(stage));
         if (ascending) player.setDeltaMovement(0, Math.min(0, player.getDeltaMovement().y), 0);
-        set(player, Attributes.ATTACK_SPEED, cosmic ? (saitamaMode ? 25 : 22) : monster ? 16 : 12);
-        set(player, Attributes.KNOCKBACK_RESISTANCE, cosmic ? 0.9 : monster ? 0.55 : adapted ? 0.3 : 0.1);
+        set(player, Attributes.ATTACK_SPEED, cosmic ? (saitamaMode ? 25 : 22) : com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.attackSpeed(stage));
+        set(player, Attributes.KNOCKBACK_RESISTANCE, cosmic ? 0.9 : com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.stability(stage));
         // Creative follows Boros' testing contract: forms can be exercised
         // repeatedly without waiting for the resource to refill.
         if (player.isCreative()) state.resources().add(GarouContent.ENERGY,

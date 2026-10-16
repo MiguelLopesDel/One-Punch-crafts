@@ -1,5 +1,6 @@
 {
   "targets": [
+    "world_depth",
     "swap",
     {
       "name": "half",

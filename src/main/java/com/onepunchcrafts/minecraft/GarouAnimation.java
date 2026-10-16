@@ -17,6 +17,13 @@ public final class GarouAnimation {
 
     private GarouAnimation() {}
 
+    /** Cuts the current animation short (a broken technique). */
+    public static void stop(ServerPlayer player) {
+        PLAYBACKS.computeIfAbsent(player.getStringUUID(), ignored -> new AtomicLong()).incrementAndGet();
+        NetworkRegister.sendToNearby(player.serverLevel(), player.position(), RANGE,
+                new AnimationPacket(player.getStringUUID(), "stop"));
+    }
+
     public static void play(ServerPlayer player, String animation, int durationTicks) {
         ServerLevel level = player.serverLevel();
         long playback = PLAYBACKS.computeIfAbsent(player.getStringUUID(), ignored -> new AtomicLong()).incrementAndGet();

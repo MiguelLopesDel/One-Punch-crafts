@@ -16,6 +16,8 @@ uniform vec2 OutSize;
 
 uniform vec3 BlastRel;
 uniform float Scale;
+uniform vec3 SunDir;
+uniform vec4 Cloud;
 // x: height of the fireball centre, y: its radius, z: heat (1 white-hot .. 0 cold), w: unused
 uniform vec4 Fireball;
 // x: shock radius, y: condensation shell opacity, z: distortion strength, w: unused
@@ -80,21 +82,48 @@ void main() {
     if (!sky) {
         vec3 toFire = world - fire;
         float near = Fireball.y * Fireball.y / (dot(toFire, toFire) + Fireball.y * Fireball.y);
-        scene += scene * fireLight * min(near * 3.0, 1.5);
+        // Reconstructed face normals keep illumination attached to Minecraft's block faces.
+        vec3 normal = normalize(cross(dFdx(world), dFdy(world)));
+        vec3 lightDirection = normalize(fire - world);
+        normal *= dot(normal, -rd) < 0.0 ? -1.0 : 1.0;
+        float facing = max(dot(normal, lightDirection), 0.0);
+        scene += (scene * 0.65 + vec3(0.16)) * fireLight * min(near * 3.0, 1.5) * facing;
+
+        // The rising cap shades the land beneath it, including the excavated walls.
+        vec3 sun = normalize(SunDir);
+        float rise = fire.y - world.y;
+        vec2 underCap = world.xz + sun.xz * max(rise, 0.0) / max(sun.y, 0.15) - fire.xz;
+        float shadow = (1.0 - smoothstep(Fireball.y * 0.45, max(Fireball.y * 1.15, 0.01), length(underCap)))
+                * step(0.0, rise) * Cloud.x * Cloud.y;
+        scene *= 1.0 - shadow * 0.48 * SkyLight;
     } else {
-        float c = dot(rd, normalize(fire));
+        float c = dot(rd, fire / max(length(fire), 1e-4));
         scene += fireLight * 0.18 * smoothstep(0.75, 1.0, c);
     }
 
     // the cloud
     // a 3x3 tent filter over the low-resolution march: its dither (a diagonal pattern, which a
     // smaller filter leaves as a visible weave once scaled up) blends into smooth smoke
+    // a 3x3 tent filter over the low-resolution march: its dither (a diagonal pattern, which a
+    // smaller filter leaves as a visible weave once scaled up) blends into smooth smoke
     vec2 texel = 1.0 / vec2(textureSize(VolumeSampler, 0));
     vec4 volume = vec4(0.0);
+    float totalWeight = 0.0;
     for (int y = -1; y <= 1; y++)
-        for (int x = -1; x <= 1; x++)
-            volume += texture(VolumeSampler, texCoord + vec2(x, y) * texel) * float((2 - abs(x)) * (2 - abs(y)));
-    volume /= 16.0;
+        for (int x = -1; x <= 1; x++) {
+            vec2 sampleUv = texCoord + vec2(x, y) * texel;
+            float sampleDepth = texture(DepthSampler, sampleUv).r;
+            float sampleDist = 1e9;
+            if (sampleDepth < 1.0) {
+                vec4 h = InvProjMat * vec4(vec3(sampleUv, sampleDepth) * 2.0 - 1.0, 1.0);
+                sampleDist = length(h.xyz / h.w);
+            }
+            float weight = float((2 - abs(x)) * (2 - abs(y)))
+                    * exp(-abs(sampleDist - sceneDist) / max(2.0, sceneDist * 0.02));
+            volume += texture(VolumeSampler, sampleUv) * weight;
+            totalWeight += weight;
+        }
+    volume /= max(totalWeight, 0.001);
     vec3 col = scene * (1.0 - volume.a) + volume.rgb;
 
     // bloom around the fireball, dimmed where terrain stands in front of it
@@ -102,7 +131,7 @@ void main() {
     float cosAng = dot(rd, fire / max(fireDist, 1e-3));
     float ang = sqrt(max(0.0, 2.0 * (1.0 - cosAng)));
     float size = Fireball.y / max(fireDist, 1.0);
-    float glow = Fireball.z * size * size / (ang * ang + size * size * 0.4);
+    float glow = Fireball.z * size * size / max(ang * ang + size * size * 0.4, 1e-8);
     if (sceneDist < fireDist - Fireball.y) glow *= 0.25;
     col += heatColour(Fireball.z) * glow * 1.2;
 

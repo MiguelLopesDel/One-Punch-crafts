@@ -76,6 +76,8 @@ public final class SaitamaContent {
     public static final Id EFFECT_PUNCHED = id("effect/saitama_punched");
     public static final Id TIMELINE_QUICK_BACKSTAB = id("timeline/quick_backstab");
     public static final Id TIMELINE_NORMAL_PUNCHES_IN_AREA = id("timeline/normal_punches_in_area");
+    public static final Id TIMELINE_CONSECUTIVE_NORMAL_PUNCH = id("timeline/consecutive_normal_punch");
+    public static final Id TIMELINE_CONSECUTIVE_WEAK_PUNCH = id("timeline/consecutive_weak_punch");
 
     private SaitamaContent() {}
 
@@ -184,7 +186,7 @@ public final class SaitamaContent {
      */
     private static Ability consecutiveNormalPunches() {
         return DeclarativeAbility.strikeAndTimeline(NORMAL_PUNCH, NORMAL_STRIKE, context -> {
-            Timeline.Builder timeline = Timeline.builder(id("timeline/consecutive_normal_punch"),
+            Timeline.Builder timeline = Timeline.builder(TIMELINE_CONSECUTIVE_NORMAL_PUNCH,
                             ConsecutiveNormalPunches.DURATION_TICKS)
                     .cue(0, CUE_BARRAGE);
             for (int tick : ConsecutiveNormalPunches.WAVE_TICKS) {
@@ -200,7 +202,7 @@ public final class SaitamaContent {
 
     private static Ability consecutiveWeakPunches() {
         return DeclarativeAbility.strikeAndTimeline(WEAK_PUNCH, WEAK_STRIKE, ignored -> {
-            Timeline.Builder timeline = Timeline.builder(id("timeline/consecutive_weak_punch"), 100)
+            Timeline.Builder timeline = Timeline.builder(TIMELINE_CONSECUTIVE_WEAK_PUNCH, 100)
                     .cue(0, CUE_WEAK_BARRAGE).cue(100, CUE_BARRAGE_END);
             for (int tick = 0; tick < 100; tick++)
                 timeline.at(tick, new Timeline.Command.StrikeArea(WEAK_STRIKE, 5, 3));

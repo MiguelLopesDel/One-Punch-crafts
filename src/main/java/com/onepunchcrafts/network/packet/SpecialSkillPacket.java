@@ -34,7 +34,9 @@ public class SpecialSkillPacket {
     public void handle(Supplier<NetworkEvent.Context> ctx) {
         NetworkEvent.Context context = ctx.get();
         ServerPlayer sender = context.getSender();
-        if (sender != null) {
+        if (sender != null && com.onepunchcrafts.minecraft.GodSlayerHold.isHeld(sender))
+            sender.displayClientMessage(net.minecraft.network.chat.Component.translatable("technique.garou.god_slayer.held"), true);
+        else if (sender != null) {
             sender.getCapability(OnePunchCrafts.ONE_PLAYER_CAPABILITY).ifPresent(cap -> cap.getSkillPack().execute(sender));
         }
         context.setPacketHandled(true);

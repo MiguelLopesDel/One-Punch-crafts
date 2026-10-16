@@ -38,6 +38,8 @@ public final class TechniqueWheelScreen extends Screen {
     private final PowerSetDefinition powerSet;
     private int page;
     private int hovered = -1;
+    private List<Id> shownTechniques = List.of();
+    private boolean waitForPointerMovement;
     private boolean confirmed;
     private boolean waitingForClick;
     private boolean pointerMoved;
@@ -48,12 +50,16 @@ public final class TechniqueWheelScreen extends Screen {
         super(Component.translatable("technique.wheel.title"));
         this.state = state;
         this.powerSet = OnePunchRuntime.REGISTRIES.powerSets.require(state.powerSetId());
-        this.page = Mth.clamp(state.abilities().selectedPage(), 0, powerSet.techniquePages().size() - 1);
+        int selectedPage = powerSet.pageOf(state.abilities().selectedTechnique());
+        this.page = Mth.clamp(selectedPage >= 0 ? selectedPage : state.abilities().selectedPage(),
+                0, powerSet.techniquePages().size() - 1);
     }
 
     @Override
     public void render(GuiGraphics graphics, int mouseX, int mouseY, float partialTick) {
+        if (!state.powerSetId().equals(powerSet.id())) { onClose(); return; }
         graphics.fill(0, 0, width, height, 0x99000000);
+        techniques();
         updateHovered(mouseX, mouseY);
 
         int centerX = width / 2;
@@ -79,7 +85,8 @@ public final class TechniqueWheelScreen extends Screen {
         graphics.drawCenteredString(font, Component.translatable(currentPage.titleKey()), centerX,
                 centerY - 40, 0xFFFFD27A);
         graphics.drawCenteredString(font, Component.translatable("technique.wheel.page",
-                page + 1, powerSet.techniquePages().size()), centerX, 18, 0xFFD7D7D7);
+                OnePunchRuntime.POWERS.availablePages(state).indexOf(page) + 1,
+                OnePunchRuntime.POWERS.availablePages(state).size()), centerX, 18, 0xFFD7D7D7);
 
         if (hovered >= 0) renderDetails(graphics,
                 OnePunchRuntime.REGISTRIES.techniques.require(techniques.get(hovered)),
@@ -158,6 +165,17 @@ public final class TechniqueWheelScreen extends Screen {
     }
 
     private void updateHovered(double mouseX, double mouseY) {
+        if (waitForPointerMovement) {
+            if (Double.isNaN(openingMouseX)) {
+                openingMouseX = mouseX;
+                openingMouseY = mouseY;
+            }
+            if (Math.hypot(mouseX - openingMouseX, mouseY - openingMouseY) < 4.0) {
+                hovered = -1;
+                return;
+            }
+            waitForPointerMovement = false;
+        }
         if (Double.isNaN(openingMouseX)) {
             openingMouseX = mouseX;
             openingMouseY = mouseY;
@@ -176,24 +194,47 @@ public final class TechniqueWheelScreen extends Screen {
             return;
         }
         int count = techniques().size();
+        if (count == 0) { hovered = -1; return; }
         double angle = Math.atan2(dy, dx) + Math.PI / 2.0;
         if (angle < 0) angle += Math.PI * 2.0;
         double slice = Math.PI * 2.0 / count;
         hovered = Math.floorMod((int) Math.floor((angle + slice / 2.0) / slice), count);
     }
 
-    private List<Id> techniques() { return powerSet.techniquePages().get(page).techniques(); }
+    private List<Id> techniques() {
+        if (!state.powerSetId().equals(powerSet.id())) { hovered = -1; return List.of(); }
+        List<Integer> pages = OnePunchRuntime.POWERS.availablePages(state);
+        if (!pages.contains(page) && !pages.isEmpty()) page = pages.get(0);
+        List<Id> available = OnePunchRuntime.POWERS.availableTechniques(state, page);
+        if (!available.equals(shownTechniques)) {
+            if (!shownTechniques.isEmpty()) {
+                // A form change can rearrange slots under an unmoved pointer.
+                waitForPointerMovement = true;
+                pointerMoved = false;
+                openingMouseX = Double.NaN;
+                openingMouseY = Double.NaN;
+            }
+            shownTechniques = available;
+            hovered = -1;
+        }
+        return available;
+    }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double delta) {
-        if (delta == 0) return false;
+        if (delta == 0 || !state.powerSetId().equals(powerSet.id())) return false;
         Technique hoveredTechnique = hoveredTechnique();
         if (hoveredTechnique != null
                 && hoveredTechnique.activeAction() instanceof Technique.ActiveAction.Adjust) {
             adjust(hoveredTechnique, delta > 0 ? 1 : -1);
             return true;
         }
-        page = Math.floorMod(page + (delta < 0 ? 1 : -1), powerSet.techniquePages().size());
+        List<Integer> pages = OnePunchRuntime.POWERS.availablePages(state);
+        if (pages.isEmpty()) return false;
+        int current = Math.max(0, pages.indexOf(page));
+        page = pages.get(Math.floorMod(current + (delta < 0 ? 1 : -1), pages.size()));
+        shownTechniques = OnePunchRuntime.POWERS.availableTechniques(state, page);
+        waitForPointerMovement = false;
         hovered = -1;
         return true;
     }
@@ -256,8 +297,9 @@ public final class TechniqueWheelScreen extends Screen {
     }
 
     private Technique hoveredTechnique() {
-        if (hovered < 0 || hovered >= techniques().size()) return null;
-        return OnePunchRuntime.REGISTRIES.techniques.require(techniques().get(hovered));
+        List<Id> available = techniques();
+        if (hovered < 0 || hovered >= available.size()) return null;
+        return OnePunchRuntime.REGISTRIES.techniques.require(available.get(hovered));
     }
 
     private static Bounds controlBounds(int centerX, int y) {
@@ -290,10 +332,10 @@ public final class TechniqueWheelScreen extends Screen {
     public void confirmAndClose() {
         if (confirmed) return;
         confirmed = true;
-        if (hovered >= 0) {
-            Id selected = techniques().get(hovered);
-            state.abilities().selectedPage(page);
-            state.abilities().select(selected);
+        List<Id> available = techniques();
+        if (hovered >= 0 && hovered < available.size()) {
+            Id selected = available.get(hovered);
+            OnePunchRuntime.POWERS.select(state, selected);
             state.consumeDirty();
             NetworkRegister.sendToServer(new SelectTechniqueIntentPacket(selected));
         }

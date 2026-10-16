@@ -32,7 +32,8 @@ public abstract class MixinServerGamePacketListenerImpl implements ServerPlayerC
 
     @Inject(method = "tick", at = @At(value = "FIELD", target = "Lnet/minecraft/server/network/ServerGamePacketListenerImpl;clientIsFloating:Z"))
     public void tick(CallbackInfo ci) {
-        if (HelpUtility.hasSaitamaPowerSet(this.player)) this.clientIsFloating = false;
+        if (HelpUtility.hasSaitamaPowerSet(this.player)
+                || com.onepunchcrafts.minecraft.GarouCombatSystem.controlsFlight(this.player)) this.clientIsFloating = false;
         else HelpUtility.getSaitamaPack(this.player).ifPresent(sai -> this.clientIsFloating = false);
     }
 

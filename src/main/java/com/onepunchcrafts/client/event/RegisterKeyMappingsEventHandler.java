@@ -18,5 +18,9 @@ public class RegisterKeyMappingsEventHandler {
         event.register(Keybinding.INSTANCE.USE_TELEPORT);
         event.register(Keybinding.INSTANCE.OPEN_DIMENSIONS_GUI);
         event.register(Keybinding.INSTANCE.OPEN_CSRC_OPTIONS);
+        event.register(Keybinding.INSTANCE.GAROU_DASH);
+        event.register(Keybinding.INSTANCE.GAROU_TARGET);
+        event.register(Keybinding.INSTANCE.GAROU_PURSUIT);
+        event.register(Keybinding.INSTANCE.GAROU_GUARD);
     }
 }

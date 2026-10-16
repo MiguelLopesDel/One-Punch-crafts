@@ -58,6 +58,8 @@ public final class ManagedPostChain {
     /** A target the chain declares with a fixed size, kept at this fraction of the screen instead, filtered. */
     private String scaledTarget;
     private float targetScale = 1;
+    /** Only the scaled target's size changed: it alone is reallocated, not the whole chain. */
+    private boolean scaledDirty;
 
     public ManagedPostChain(ResourceLocation chainId, String displayName) {
         this.chainId = chainId;
@@ -73,6 +75,8 @@ public final class ManagedPostChain {
      * and the pass reading it back out scales it up smoothly.
      */
     public ManagedPostChain scaledTarget(String name, float scale) {
+        if (!java.util.Objects.equals(this.scaledTarget, name)) this.chainWidth = -1;
+        else if (Math.abs(this.targetScale - scale) > 0.005f) this.scaledDirty = true;
         this.scaledTarget = name;
         this.targetScale = scale;
         return this;
@@ -88,6 +92,11 @@ public final class ManagedPostChain {
      */
     public static Matrix4f afterLevelViewRotation() {
         return new Matrix4f(com.mojang.blaze3d.systems.RenderSystem.getInverseViewRotationMatrix()).invert();
+    }
+
+    /** Allocate/resize targets before an owner snapshots frame data shared by several passes. */
+    public void prepareTargets() {
+        if (isActive()) resizeChain(Minecraft.getInstance());
     }
 
     /** One of the chain's own render targets, or null while the chain is not built. */
@@ -194,11 +203,15 @@ public final class ManagedPostChain {
         if (chain == null) return;
         RenderTarget mainTarget = minecraft.getMainRenderTarget();
         if (mainTarget == null) return;
-        if (mainTarget.width == chainWidth && mainTarget.height == chainHeight) return;
+        boolean resized = mainTarget.width != chainWidth || mainTarget.height != chainHeight;
+        if (!resized && !scaledDirty) return;
 
-        chain.resize(mainTarget.width, mainTarget.height);
-        chainWidth = mainTarget.width;
-        chainHeight = mainTarget.height;
+        if (resized) {
+            chain.resize(mainTarget.width, mainTarget.height);
+            chainWidth = mainTarget.width;
+            chainHeight = mainTarget.height;
+        }
+        scaledDirty = false;
         if (scaledTarget != null) {
             RenderTarget target = chain.getTempTarget(scaledTarget);
             if (target != null) {

@@ -15,6 +15,9 @@ public record AbilityContext(
         Id powerSetId,
         Map<String, Double> parameters
 ) {
+    /** Parameter set by the adapter (creative players): recharges are neither checked nor started. */
+    public static final String IGNORE_RECHARGE = "ignore_recharge";
+
     public AbilityContext {
         primaryTarget = primaryTarget == null ? Optional.empty() : primaryTarget;
         capturedTargets = List.copyOf(capturedTargets);

@@ -217,6 +217,7 @@ dependencies {
 //    compileOnly (fg.deobf("io.codechicken:CodeChickenLib:1.20.1-4.4.0.512:universal"))
     implementation("com.eliotlash.mclib:mclib:20")
     implementation fg.deobf("curse.maven:distant-horizons-508933:7104610")
+    implementation fg.deobf("curse.maven:chunky-485681:5320028")
     implementation fg.deobf("nada:ArPhEx-5.0.2-forge-1.20.1:1")
     implementation fg.deobf("nada:Mini-bossBossBars1.20.11.0.141:1")
 //    implementation fg.deobf("nada:nyfsspiders-forge-1.20.1-2.1.1:1")
@@ -355,4 +356,22 @@ tasks.register('dumpNuclearTimeline', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath
     mainClass = 'com.onepunchcrafts.client.render.NuclearBlastTimelineDump'
     args = [file('build/nuclear-preview/timeline.json').path, project.findProperty('craterRadius') ?: '200']
+}
+
+// Compile source changes without replacing classes/resources used by an open development game.
+// Only Lombok runs here. Mixin refmaps and the running game's resources are not rewritten.
+tasks.register('compileJavaIsolated', JavaCompile) {
+    group = 'verification'
+    description = 'Compile main Java into an isolated directory without touching a running game.'
+    source = sourceSets.main.allJava
+    classpath = sourceSets.main.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('isolated-compile/classes')
+    javaCompiler = javaToolchains.compilerFor {
+        languageVersion = JavaLanguageVersion.of(17)
+    }
+    options.encoding = 'UTF-8'
+    options.release = 17
+    options.annotationProcessorPath = configurations.annotationProcessor.filter { it.name.startsWith('lombok-') }
+    options.generatedSourceOutputDirectory = layout.buildDirectory.dir('isolated-compile/generated')
+    options.compilerArgs.addAll(['-processor', 'lombok.launch.AnnotationProcessorHider$AnnotationProcessor'])
 }

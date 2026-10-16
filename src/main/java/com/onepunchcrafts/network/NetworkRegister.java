@@ -15,7 +15,7 @@ import static com.onepunchcrafts.OnePunchCrafts.MODID;
 public class NetworkRegister {
 
     private static int id = 0;
-    private static final String PROTOCOL_VERSION = "7";
+    private static final String PROTOCOL_VERSION = "14";
     private static final SimpleChannel INSTANCE = NetworkRegistry.newSimpleChannel(new ResourceLocation(MODID, "main"),
             () -> PROTOCOL_VERSION, PROTOCOL_VERSION::equals, PROTOCOL_VERSION::equals
     );
@@ -171,6 +171,19 @@ public class NetworkRegister {
                 .decoder(NuclearBlastPacket::new)
                 .consumerMainThread(NuclearBlastPacket::handle)
                 .add();
+        INSTANCE.messageBuilder(GarouCombatInputPacket.class, ++id, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(GarouCombatInputPacket::encode).decoder(GarouCombatInputPacket::new)
+                .consumerMainThread(GarouCombatInputPacket::handle).add();
+        INSTANCE.messageBuilder(GarouCombatStatusPacket.class, ++id, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(GarouCombatStatusPacket::encode).decoder(GarouCombatStatusPacket::new)
+                .consumerMainThread(GarouCombatStatusPacket::handle).add();
+        INSTANCE.messageBuilder(GarouMonsterizationPacket.class, ++id, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(GarouMonsterizationPacket::encode).decoder(GarouMonsterizationPacket::new)
+                .consumerMainThread(GarouMonsterizationPacket::handle).add();
+    }
+
+    public static void sendToTrackingAndSelf(ServerPlayer player, Object msg) {
+        INSTANCE.send(PacketDistributor.TRACKING_ENTITY_AND_SELF.with(() -> player), msg);
     }
 
     public static void sendToServer(Object msg) {
