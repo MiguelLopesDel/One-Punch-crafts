@@ -1,0 +1,11 @@
+Released Boros skin: KazuyaSkins
+https://www.minecraftskins.com/skin/23055989/boros---one-punch-man/
+https://www.planetminecraft.com/skin/boros-one-punch-man/
+
+Meteoric Burst skin (NoStripes variant): FabryFF
+https://www.planetminecraft.com/skin/meteoric-burst/
+https://i.postimg.cc/tgcHtBC5/Boros-meteoric-NOstripes.png
+
+Downloaded public fan skins, bundled locally; no runtime skin service is required.
+Skin authors retain their rights. Armor, cape, hair geometry and NPC animations
+are authored separately by this project; the skins are not claimed as original art.

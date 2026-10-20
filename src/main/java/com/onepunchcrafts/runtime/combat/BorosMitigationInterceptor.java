@@ -11,7 +11,7 @@ public final class BorosMitigationInterceptor implements DamageInterceptor {
     public static final Id BOROS_TARGET = Id.parse("onepunchcrafts:identity/boros");
     public static final Id RELEASED = Id.parse("onepunchcrafts:form/boros_released");
     public static final Id METEORIC = Id.parse("onepunchcrafts:form/boros_meteoric_burst");
-    public static final double MAX_HEALTH = 150_000_000.0;
+    public static final double MAX_HEALTH = 2_500_000_000.0;
     public static final double MAX_DAMAGE_PER_HIT = MAX_HEALTH * 0.08;
     private static final Id ID = Id.parse("onepunchcrafts:interceptor/boros_mitigation");
 

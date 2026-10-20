@@ -51,13 +51,14 @@ public class BorosMovementInputPacket {
     public void handle(Supplier<NetworkEvent.Context> ctx) {
         NetworkEvent.Context context = ctx.get();
         ServerPlayer sender = context.getSender();
-        if (sender != null) {
-            sender.getCapability(OnePunchCrafts.ONE_PLAYER_CAPABILITY).ifPresent(cap -> {
-                if (cap.getSkillPack() instanceof BorosPack boros) {
-                    boros.setMovementInput(forward, backward, left, right, jump, sneak, sprint);
-                }
-            });
-        }
+        context.enqueueWork(() -> {
+            if (sender != null) {
+                sender.getCapability(OnePunchCrafts.ONE_PLAYER_CAPABILITY).ifPresent(cap -> {
+                    if (cap.getSkillPack() instanceof BorosPack boros)
+                        boros.setMovementInput(forward, backward, left, right, jump, sneak, sprint);
+                });
+            }
+        });
         context.setPacketHandled(true);
     }
 }

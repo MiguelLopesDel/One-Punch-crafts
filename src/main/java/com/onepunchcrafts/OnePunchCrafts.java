@@ -109,6 +109,7 @@ public class OnePunchCrafts {
         modEventBus.addListener(this::commonSetup);
         modEventBus.addListener(this::loadComplete);
         BLOCKS.register(modEventBus);
+        com.onepunchcrafts.common.entity.ModEntities.register(modEventBus);
         BLOCK_ENTITIES.register(FMLJavaModLoadingContext.get().getModEventBus());
 
         // Register the Deferred Register to the mod event bus so blocks get registered

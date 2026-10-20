@@ -1,6 +1,11 @@
 package com.onepunchcrafts.common.skills.boros;
 
 import com.onepunchcrafts.common.damage.DamageSourceMod;
+import com.onepunchcrafts.common.nuclear.BlastTerrainBatch;
+import com.onepunchcrafts.common.nuclear.NuclearCarver;
+import com.onepunchcrafts.common.nuclear.LoadedRay;
+import com.onepunchcrafts.ServerConfig;
+import net.minecraft.world.level.ClipContext;
 import com.onepunchcrafts.common.damage.DamagesRegistry;
 import com.onepunchcrafts.common.skills.Skill;
 import com.onepunchcrafts.common.skills.SkillExecutionResult;
@@ -22,7 +27,6 @@ import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.BlockTags;
 import net.minecraft.sounds.SoundEvents;
 import net.minecraft.sounds.SoundSource;
 import net.minecraft.world.entity.Entity;
@@ -32,7 +36,6 @@ import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.util.Mth;
 import net.minecraft.world.phys.Vec3;
@@ -50,6 +53,15 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class BorosCollapsingStarCannon implements Skill {
     private final BorosPack pack;
+    private java.util.function.BooleanSupplier castAllowed = () -> true;
+
+    /** NPC and player casts share the beam, crater worker, damage pulses and client shader. */
+    public static void castNpc(ServerLevel level, LivingEntity caster, float powerScale,
+                               java.util.function.BooleanSupplier valid) {
+        BorosCollapsingStarCannon cast = new BorosCollapsingStarCannon(null);
+        cast.castAllowed = valid;
+        cast.fireUltimate(level, caster, powerScale);
+    }
     private static final int BEAM_SAMPLES = 260;
     private static final double BEAM_STEP = 1.0;
     // Timeline shared with the client post shader: charge -> release. The
@@ -62,14 +74,14 @@ public class BorosCollapsingStarCannon implements Skill {
     // (resumable stages). The budget is adaptive: we measure the
     // real interval between our destruction ticks — if the server is keeping
     // 20 TPS we ramp the budget up to eat blocks as fast as possible, and the
-    // moment ticks start stretching we back off, so it never feels frozen.
-    private static final long RELEASE_NANO_BUDGET = 30_000_000L;
-    private static final long START_TICK_BUDGET = 14_000_000L;
-    private static final long MIN_TICK_BUDGET = 4_000_000L;
-    private static final long MAX_TICK_BUDGET = 32_000_000L;
+    // moment ticks start stretching we back off. Batched relighting can still
+    // exceed a time slice, so changed chunks also have a shared hard limit.
+    private static final long RELEASE_NANO_BUDGET = 6_000_000L;
+    private static final long START_TICK_BUDGET = 6_000_000L;
+    private static final long MIN_TICK_BUDGET = 2_000_000L;
+    private static final long MAX_TICK_BUDGET = 8_000_000L;
     private static final long HEALTHY_TICK_NANOS = 53_000_000L;
     private static final long LAGGING_TICK_NANOS = 58_000_000L;
-    private static final int BLOCK_UPDATE_FLAGS = 2 | 16; // clients only, no neighbor cascades
     private static final double DIRECT_DAMAGE_MULTIPLIER = 500.0;
     private static final double BACKBLAST_DAMAGE_MULTIPLIER = 220.0;
     private static final double SHOCKWAVE_DAMAGE_MULTIPLIER = 300.0;
@@ -83,10 +95,6 @@ public class BorosCollapsingStarCannon implements Skill {
     private static final int AREA_DAMAGE_MIN_PULSES = 24;
     private static final int AREA_DAMAGE_MAX_PULSES = 360;
     private static final long AREA_DAMAGE_INTERVAL_MS = 500L;
-    private static final double MUZZLE_DAMAGE_RADIUS = 135.0;
-    private static final double MUZZLE_DAMAGE_OUTER = 195.0;
-    private static final double IMPACT_DAMAGE_RADIUS = 195.0;
-    private static final double IMPACT_DAMAGE_OUTER = 265.0;
     private static final double CORRIDOR_DAMAGE_RADIUS = 20.0;
     private static final double CORRIDOR_DAMAGE_OUTER = 48.0;
     private static final double AREA_DAMAGE_MIN_FALLOFF = 0.10;
@@ -131,14 +139,19 @@ public class BorosCollapsingStarCannon implements Skill {
         return SkillExecutionResult.CONTINUE;
     }
 
-    private void fireUltimate(ServerLevel level, Player player, float powerScale) {
+    private void fireUltimate(ServerLevel level, LivingEntity player, float powerScale) {
         // Lock aim and position at the start of the charge, like Boros planting
         // himself for the release; the client shader follows the same timeline.
         Vec3 look = player.getLookAngle().normalize();
-        Vec3 start = player.getEyePosition().add(look.scale(1.5));
-        Vec3 impact = start.add(look.scale((BEAM_SAMPLES - 1) * BEAM_STEP));
+        Vec3 start = player instanceof com.onepunchcrafts.common.entity.BorosEntity
+                ? player.position().add(0,player.getBbHeight()*.75,0).add(look.scale(.8))
+                : player.getEyePosition().add(look.scale(1.5));
+        Vec3 end = start.add(look.scale((BEAM_SAMPLES - 1) * BEAM_STEP));
+        Vec3 impact = LoadedRay.reach(level, new ClipContext(start, end,
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, player));
 
-        player.sendSystemMessage(Component.translatable("skill.boros.csrc.fire"));
+        if (player instanceof Player controlled)
+            controlled.sendSystemMessage(Component.translatable("skill.boros.csrc.fire"));
         if (player instanceof ServerPlayer serverPlayer) {
             NetworkRegister.sendToPlayer(serverPlayer, new ScreenEffectPacket(18.0f, CHARGE_TICKS + FIRE_TICKS + 40, 0.58f));
         }
@@ -150,21 +163,18 @@ public class BorosCollapsingStarCannon implements Skill {
                 () -> releaseBeam(level, player, start, look, impact, powerScale));
     }
 
-    /** Scales a destruction dimension by the poured-in energy, never below 1. */
-    private static int sc(int base, float scale) {
-        return Math.max(1, Math.round(base * scale));
-    }
-
-    private void releaseBeam(ServerLevel level, Player player, Vec3 start, Vec3 look, Vec3 beamEnd, float powerScale) {
+    private void releaseBeam(ServerLevel level, LivingEntity player, Vec3 start, Vec3 look, Vec3 beamEnd, float powerScale) {
         if (player.isRemoved() || !player.isAlive() || player.level() != level) return;
         // A charged action belongs to the Pack instance that started it. A
         // character switch invalidates it before it can release as the new one.
-        if (HelpUtility.getSkillData(player).getSkillPack() != pack) return;
+        if (!castAllowed.getAsBoolean()) return;
+        if (player instanceof Player controlled && HelpUtility.getSkillData(controlled).getSkillPack() != pack) return;
 
-        // Width and destruction footprint scale with the energy poured in; the
-        // beam LENGTH stays fixed so it keeps matching the client cinematic.
+        // Beam width and damage scale with energy. The crater radius is always
+        // twice the configured nuclear radius; the beam ends at its locked hit.
         double baseRadius = 6.5 * powerScale;
-        double beamLength = (BEAM_SAMPLES - 1) * BEAM_STEP;
+        double beamLength = Math.max(0.01, start.distanceTo(beamEnd));
+        int impactRadius = ServerConfig.NUCLEAR_CRATER_RADIUS.get() * 2;
         double baseAttack = player.getAttributeValue(Attributes.ATTACK_DAMAGE);
         float damage = (float) (Math.max(MIN_DIRECT_DAMAGE, baseAttack * DIRECT_DAMAGE_MULTIPLIER) * powerScale);
         float backblastDamage = (float) (Math.max(MIN_BACKBLAST_DAMAGE, baseAttack * BACKBLAST_DAMAGE_MULTIPLIER) * powerScale);
@@ -176,74 +186,58 @@ public class BorosCollapsingStarCannon implements Skill {
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.WARDEN_SONIC_BOOM, SoundSource.PLAYERS, 1.3f, 0.4f);
 
-        Vec3 core = player.position().add(0, player.getBbHeight() * 0.62, 0).add(look.scale(0.35));
-        Vec3 muzzleCraterCenter = core.add(look.scale(-3.5)).subtract(0, player.getBbHeight() * 0.25, 0);
+        Vec3 core = player.position().add(0, player.getBbHeight() * (player instanceof com.onepunchcrafts.common.entity.BorosEntity ? .75 : .62), 0).add(look.scale(0.35));
         Vec3 impact = beamEnd;
         DamageSource csrcSource = csrcDamageSource(level, player);
 
-        // Craters must bite terrain even when Boros fires while flying or the
-        // beam ends mid-air: anchor each blast center to the ground below it.
-        Vec3 muzzleGround = anchorToGround(level, muzzleCraterCenter, 96);
-        Vec3 coreGround = anchorToGround(level, core, 96);
-        Vec3 impactGround = anchorToGround(level, impact, 96);
-
         // Sparse debris particles along the path; the shader owns the beam.
-        for (int i = 0; i < BEAM_SAMPLES; i += 3) {
-            double progress = (double) i / (BEAM_SAMPLES - 1);
+        for (int i = 0; i * BEAM_STEP <= beamLength; i += 3) {
+            double progress = i * BEAM_STEP / beamLength;
             drawBeam(level, start.add(look.scale(i * BEAM_STEP)), baseRadius + progress * 11.5, i);
         }
 
         damageEntitiesAlongBeam(level, player, csrcSource, start, look, beamLength, baseRadius, damage);
 
-        // Two destruction zones advance in parallel every tick, so the launch
-        // site and the impact site erupt together instead of one waiting for
-        // the other; within each zone stages still roll near -> far.
-        // Crater footprint scales with power too (the `power` arg is block
-        // toughness, left intact so a leaner beam still bites hard terrain).
-        List<DestructionStage> muzzleZone = List.of(
-                new DeepCraterStage(muzzleGround, sc(96, powerScale), sc(54, powerScale), sc(72, powerScale), 2800.0f),
-                new RadialBlastStage(coreGround, sc(58, powerScale), sc(30, powerScale), sc(42, powerScale), 2200.0f),
-                new SurfaceScrapeStage(muzzleGround, sc(78, powerScale), sc(135, powerScale), sc(8, powerScale))
-        );
-        List<DestructionStage> impactZone = List.of(
-                new BeamTrenchStage(start, look, baseRadius),
-                new DeepCraterStage(impactGround, sc(104, powerScale), sc(62, powerScale), sc(46, powerScale), 2100.0f),
-                new RadialBlastStage(impactGround, sc(88, powerScale), sc(52, powerScale), sc(36, powerScale), 1700.0f),
-                new SurfaceScrapeStage(impactGround, sc(100, powerScale), sc(195, powerScale), sc(13, powerScale))
-        );
-
+        // The release flash stays at the hands; the only broad crater belongs
+        // to the beam's actual hit point. Its worker-built sections replace the
+        // old per-column muzzle and impact stages.
         emitServerCinematicVfx(level, player, start, look, impact);
-        forceLoadDestructionArea(level, muzzleGround, impactGround, start, look);
-        AtomicBoolean destructionRunning = new AtomicBoolean(true);
-        scheduleDestructionPipeline(level, muzzleZone, impactZone, destructionRunning);
+        boolean editTerrain = player instanceof Player || net.minecraftforge.event.ForgeEventFactory.getMobGriefingEvent(level, player);
+        java.util.function.BooleanSupplier craterDone = editTerrain ? NuclearCarver.startImpact(
+                level, BlockPos.containing(impact), impactRadius) : () -> true;
+        AtomicBoolean trenchRunning = new AtomicBoolean(editTerrain);
+        if (editTerrain) scheduleDestructionPipeline(level, List.of(),
+                List.of(new BeamTrenchStage(start, look, baseRadius, beamLength)), trenchRunning);
         finishImpact(level, player, impact, look);
-        damageCasterBackblast(level, player, csrcSource, core, 52.0, backblastDamage);
-        damageShockwave(level, player, csrcSource, impact, 144.0, shockwaveDamage);
-        schedulePeriodicAreaDamage(level, player, csrcSource, muzzleGround, impactGround,
-                start, look, beamLength, shockwaveDamage, destructionRunning);
+        damageCasterBackblast(level, player, csrcSource, core, 6.0, backblastDamage);
+        damageShockwave(level, player, csrcSource, impact, Math.max(1, impactRadius), shockwaveDamage);
+        schedulePeriodicAreaDamage(level, player, csrcSource, impact, Math.max(1, impactRadius),
+                start, look, beamLength, shockwaveDamage, () -> trenchRunning.get() || !craterDone.getAsBoolean());
         Vec3 recoil = look.scale(-2.6).add(0, 0.35, 0);
         player.setDeltaMovement(player.getDeltaMovement().add(recoil));
         player.hurtMarked = true;
     }
 
-    private void sendCinematicVfx(ServerLevel level, Player player, Vec3 start, Vec3 look, Vec3 impact) {
+    private void sendCinematicVfx(ServerLevel level, LivingEntity player, Vec3 start, Vec3 look, Vec3 impact) {
         double range = start.distanceTo(impact);
         BorosCsrcVfxPacket vfxPacket = new BorosCsrcVfxPacket(player.getId(), start, look, range,
-                CHARGE_TICKS, FIRE_TICKS, impact, 104.0);
+                CHARGE_TICKS, FIRE_TICKS, impact, ServerConfig.NUCLEAR_CRATER_RADIUS.get() * 2.0);
 
         for (ServerPlayer serverPlayer : level.getServer().getPlayerList().getPlayers()) {
             if (serverPlayer.level() == level && serverPlayer.distanceToSqr(player) <= 512.0D * 512.0D) {
                 NetworkRegister.sendToPlayer(serverPlayer, vfxPacket);
-                NetworkRegister.sendToPlayer(serverPlayer, new AnimationPacket(player.getStringUUID(), "csrc_charge_release"));
+                if (player instanceof Player)
+                    NetworkRegister.sendToPlayer(serverPlayer, new AnimationPacket(player.getStringUUID(), "csrc_charge_release"));
             }
         }
 
-        TickScheduler.scheduleFromHere(Duration.ofMillis((CHARGE_TICKS + FIRE_TICKS) * 50L + 600L),
-                () -> NetworkRegister.sendToAllClients(new AnimationPacket(player.getStringUUID(), "stop")));
+        if (player instanceof Player)
+            TickScheduler.scheduleFromHere(Duration.ofMillis((CHARGE_TICKS + FIRE_TICKS) * 50L + 600L),
+                    () -> NetworkRegister.sendToAllClients(new AnimationPacket(player.getStringUUID(), "stop")));
     }
 
-    private void emitServerCinematicVfx(ServerLevel level, Player player, Vec3 start, Vec3 look, Vec3 impact) {
-        Vec3 core = player.position().add(0, player.getBbHeight() * 0.62, 0).add(look.scale(0.35));
+    private void emitServerCinematicVfx(ServerLevel level, LivingEntity player, Vec3 start, Vec3 look, Vec3 impact) {
+        Vec3 core = player.position().add(0, player.getBbHeight() * (player instanceof com.onepunchcrafts.common.entity.BorosEntity ? .75 : .62), 0).add(look.scale(0.35));
         level.sendParticles(ParticleTypes.FLASH, core.x, core.y, core.z, 5, 0.25, 0.25, 0.25, 0.0);
         level.sendParticles(ParticleTypes.END_ROD, core.x, core.y, core.z, 220, 1.6, 1.2, 1.6, 0.38);
         level.sendParticles(ParticleTypes.ELECTRIC_SPARK, core.x, core.y, core.z, 180, 1.4, 1.0, 1.4, 0.7);
@@ -289,7 +283,7 @@ public class BorosCollapsingStarCannon implements Skill {
         }
     }
 
-    private void playCharge(ServerLevel level, Player player, Vec3 look) {
+    private void playCharge(ServerLevel level, LivingEntity player, Vec3 look) {
         // Ambient support only: the charge soundtrack (heartbeat) carries the
         // scene, so the vanilla layers stay quiet under it.
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
@@ -303,6 +297,7 @@ public class BorosCollapsingStarCannon implements Skill {
         // charge, tightening and accelerating as the star condenses.
         AtomicInteger pulses = new AtomicInteger();
         TickScheduler.scheduleWithCondition(Duration.ofMillis(100), () -> {
+            if (!castAllowed.getAsBoolean() || player.isRemoved() || player.level() != level) return true;
             int pulse = pulses.incrementAndGet();
             double progress = Math.min(1.0, pulse * 2.0 / CHARGE_TICKS);
             Vec3 center = player.getEyePosition().add(player.getLookAngle().scale(1.2));
@@ -351,7 +346,7 @@ public class BorosCollapsingStarCannon implements Skill {
     }
 
     /** The CSRC damage type bypasses armor/shields/effects/resistance (see OneDamageProvider). */
-    private DamageSource csrcDamageSource(ServerLevel level, Player player) {
+    private DamageSource csrcDamageSource(ServerLevel level, LivingEntity player) {
         Holder.Reference<DamageType> holder = level.registryAccess()
                 .registryOrThrow(Registries.DAMAGE_TYPE)
                 .getHolderOrThrow(DamagesRegistry.CSRC);
@@ -380,7 +375,7 @@ public class BorosCollapsingStarCannon implements Skill {
         }
     }
 
-    private void damageEntitiesAlongBeam(ServerLevel level, Player player, DamageSource source, Vec3 start, Vec3 look,
+    private void damageEntitiesAlongBeam(ServerLevel level, LivingEntity player, DamageSource source, Vec3 start, Vec3 look,
                                          double beamLength, double baseRadius, float damage) {
         Vec3 end = start.add(look.scale(beamLength));
         AABB corridor = new AABB(start, end).inflate(baseRadius + 12.5);
@@ -401,30 +396,29 @@ public class BorosCollapsingStarCannon implements Skill {
 
     /**
      * While the craters are still being carved, damage pulses sweep the whole
-     * footprint (muzzle disc + beam corridor + impact disc) so mobs cannot
+     * footprint (beam corridor + impact disc) so mobs cannot
      * simply walk out between the release and the end of the destruction; the
      * pulses reach past the visible craters with distance falloff.
      */
-    private void schedulePeriodicAreaDamage(ServerLevel level, Player player, DamageSource source,
-                                            Vec3 muzzleCenter, Vec3 impactCenter,
+    private void schedulePeriodicAreaDamage(ServerLevel level, LivingEntity player, DamageSource source,
+                                            Vec3 impactCenter, double impactRadius,
                                             Vec3 start, Vec3 look, double beamLength, float pulseDamage,
-                                            AtomicBoolean destructionRunning) {
+                                            java.util.function.BooleanSupplier destructionRunning) {
         AtomicInteger pulses = new AtomicInteger();
         TickScheduler.scheduleWithCondition(Duration.ofMillis(AREA_DAMAGE_INTERVAL_MS), () -> {
             int pulse = pulses.incrementAndGet();
             // Later pulses soften so stragglers at the fringe are mauled, not
             // necessarily one-shot, while anything inside keeps being erased.
             float scale = pulse <= 6 ? 1.0f : 0.55f;
-            damageDisc(level, player, source, muzzleCenter, MUZZLE_DAMAGE_RADIUS, MUZZLE_DAMAGE_OUTER, pulseDamage * scale);
-            damageDisc(level, player, source, impactCenter, IMPACT_DAMAGE_RADIUS, IMPACT_DAMAGE_OUTER, pulseDamage * scale);
+            damageDisc(level, player, source, impactCenter, impactRadius, impactRadius * 1.25, pulseDamage * scale);
             damageCorridor(level, player, source, start, look, beamLength, pulseDamage * scale);
             // Keep pulsing for the whole life of the destruction pipeline.
-            boolean done = !destructionRunning.get() && pulse >= AREA_DAMAGE_MIN_PULSES;
+            boolean done = !destructionRunning.getAsBoolean() && pulse >= AREA_DAMAGE_MIN_PULSES;
             return done || pulse >= AREA_DAMAGE_MAX_PULSES;
         });
     }
 
-    private void damageDisc(ServerLevel level, Player player, DamageSource source, Vec3 center,
+    private void damageDisc(ServerLevel level, LivingEntity player, DamageSource source, Vec3 center,
                             double fullRadius, double outerRadius, float damage) {
         AABB area = new AABB(center.x - outerRadius, center.y - 72.0, center.z - outerRadius,
                 center.x + outerRadius, center.y + 96.0, center.z + outerRadius);
@@ -442,7 +436,7 @@ public class BorosCollapsingStarCannon implements Skill {
         }
     }
 
-    private void damageCorridor(ServerLevel level, Player player, DamageSource source,
+    private void damageCorridor(ServerLevel level, LivingEntity player, DamageSource source,
                                 Vec3 start, Vec3 look, double beamLength, float damage) {
         Vec3 end = start.add(look.scale(beamLength));
         AABB corridor = new AABB(start, end).inflate(CORRIDOR_DAMAGE_OUTER);
@@ -469,39 +463,6 @@ public class BorosCollapsingStarCannon implements Skill {
         entity.hurtMarked = true;
     }
 
-    private double craterProfileStrength(double horizontalDistance, int dy, double craterRadius,
-                                       double topRadius, int depth, int topRemovalHeight) {
-        if (dy <= 0) {
-            double xz = horizontalDistance / Math.max(1.0, craterRadius);
-            double y = Math.abs(dy) / Math.max(1.0, depth);
-            double ellipsoid = xz * xz + y * y;
-            return ellipsoid <= 1.0 ? 1.0 - ellipsoid * 0.72 : 0.0;
-        }
-
-        double yNorm = dy / Math.max(1.0, topRemovalHeight);
-        double topFalloff = Math.max(0.0, 1.0 - yNorm * 0.68);
-        double allowedRadius = topRadius * topFalloff;
-        if (horizontalDistance > allowedRadius) return 0.0;
-
-        double radialFalloff = 1.0 - horizontalDistance / Math.max(1.0, allowedRadius);
-        return Math.max(0.0, 0.42 + radialFalloff * 0.58 - yNorm * 0.18);
-    }
-
-    private boolean shouldDisintegrateArea(ServerLevel level, BlockPos pos, BlockState state, double strength, float power) {
-        if (state.isAir() || state.is(Blocks.BEDROCK) || state.getDestroySpeed(level, pos) < 0) return false;
-        if (strength > 0.58) return true;
-
-        float resistance = Math.min(state.getBlock().getExplosionResistance(), 1200.0f);
-        return power * strength > resistance * 0.06f;
-    }
-
-    private double areaNoise(int x, int z) {
-        double wave1 = Math.sin(x * 0.19) * Math.cos(z * 0.13);
-        double wave2 = Math.sin((x + z) * 0.07);
-        double wave3 = Math.cos((x - z) * 0.11);
-        return (wave1 + wave2 * 0.65 + wave3 * 0.45) / 2.1;
-    }
-
     private boolean shouldDisintegrate(ServerLevel level, BlockPos pos, BlockState state, Vec3 center, double radius, float power) {
         if (state.isAir() || state.is(Blocks.BEDROCK) || state.getDestroySpeed(level, pos) < 0) return false;
 
@@ -518,7 +479,7 @@ public class BorosCollapsingStarCannon implements Skill {
         return power * falloff > resistance * 0.08f;
     }
 
-    private void damageCasterBackblast(ServerLevel level, Player player, DamageSource source, Vec3 center, double radius, float damage) {
+    private void damageCasterBackblast(ServerLevel level, LivingEntity player, DamageSource source, Vec3 center, double radius, float damage) {
         AABB area = new AABB(center.subtract(radius, radius * 0.55, radius), center.add(radius, radius * 0.55, radius));
         List<LivingEntity> entities = level.getEntitiesOfClass(LivingEntity.class, area, e -> e != player && e.isAlive());
         for (LivingEntity entity : entities) {
@@ -535,65 +496,71 @@ public class BorosCollapsingStarCannon implements Skill {
         }
     }
 
-    /** Drops a mid-air blast center onto the terrain surface below it. */
-    private Vec3 anchorToGround(ServerLevel level, Vec3 pos, int maxDrop) {
-        int x = (int) Math.floor(pos.x);
-        int z = (int) Math.floor(pos.z);
-        if (!level.hasChunk(x >> 4, z >> 4)) return pos;
+    private static final TicketType<Long> DESTRUCTION_TICKET = TicketType.create(
+            "onepunchcrafts_csrc", Long::compareTo, 100);
+    private static long nextTicketId;
 
-        int surface = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z);
-        if (pos.y > surface + 4 && pos.y - surface <= maxDrop) {
-            return new Vec3(pos.x, surface + 2, pos.z);
+    /** Requests only missing chunks encountered by the resumable stages. */
+    private static final class ChunkRequests {
+        private final ServerLevel level;
+        private final long id = ++nextTicketId;
+        private final java.util.Set<ChunkPos> pending = new java.util.LinkedHashSet<>();
+        private final java.util.Map<ChunkPos, Long> held = new java.util.LinkedHashMap<>();
+
+        ChunkRequests(ServerLevel level, AtomicBoolean running) {
+            this.level = level;
+            TickScheduler.scheduleWithCondition(Duration.ofMillis(50), () -> {
+                long now = level.getGameTime();
+                if (!running.get()) { close(); return true; }
+                var iterator = held.entrySet().iterator();
+                while (iterator.hasNext()) {
+                    var entry = iterator.next();
+                    if (now - entry.getValue() >= 8
+                            && level.getChunkSource().getChunkNow(entry.getKey().x, entry.getKey().z) != null) {
+                        level.getChunkSource().removeRegionTicket(DESTRUCTION_TICKET, entry.getKey(), 0, id);
+                        iterator.remove();
+                    } else level.getChunkSource().addRegionTicket(DESTRUCTION_TICKET, entry.getKey(), 0, id);
+                }
+                int requests = 8;
+                var waiting = pending.iterator();
+                while (waiting.hasNext() && held.size() < 32 && requests-- > 0) {
+                    ChunkPos pos = waiting.next();
+                    waiting.remove();
+                    level.getChunkSource().addRegionTicket(DESTRUCTION_TICKET, pos, 0, id);
+                    held.put(pos, now);
+                }
+                return false;
+            });
         }
-        return pos;
-    }
 
-    /**
-     * The beam reaches ~260 blocks — usually beyond what is loaded around the
-     * player — so without tickets the far half of the blast would be clipped
-     * to a square of loaded chunks. Region tickets pull the whole footprint
-     * in (async); the stages defer columns until their chunks arrive.
-     */
-    private void forceLoadDestructionArea(ServerLevel level, Vec3 muzzleCenter, Vec3 impactCenter,
-                                          Vec3 start, Vec3 look) {
-        List<ChunkPos> tickets = new ArrayList<>();
-        collectDiscChunks(tickets, muzzleCenter, 9);
-        collectDiscChunks(tickets, impactCenter, 10);
-        for (int i = 0; i < BEAM_SAMPLES; i += 24) {
-            Vec3 pos = start.add(look.scale(i * BEAM_STEP));
-            tickets.add(new ChunkPos(((int) Math.floor(pos.x)) >> 4, ((int) Math.floor(pos.z)) >> 4));
+        void request(int x, int z) {
+            ChunkPos pos = new ChunkPos(x >> 4, z >> 4);
+            if (!held.containsKey(pos)) pending.add(pos);
         }
 
-        for (ChunkPos pos : tickets) {
-            level.getChunkSource().addRegionTicket(TicketType.FORCED, pos, 2, pos);
-        }
-        TickScheduler.scheduleFromHere(Duration.ofSeconds(90), () -> {
-            for (ChunkPos pos : tickets) {
-                level.getChunkSource().removeRegionTicket(TicketType.FORCED, pos, 2, pos);
-            }
-        });
-    }
-
-    /** Chunk positions covering a disc, on a 2-chunk grid (tickets have radius). */
-    private void collectDiscChunks(List<ChunkPos> out, Vec3 center, int chunkRadius) {
-        int centerX = ((int) Math.floor(center.x)) >> 4;
-        int centerZ = ((int) Math.floor(center.z)) >> 4;
-        for (int dx = -chunkRadius; dx <= chunkRadius; dx += 2) {
-            for (int dz = -chunkRadius; dz <= chunkRadius; dz += 2) {
-                if (dx * dx + dz * dz > (chunkRadius + 1) * (chunkRadius + 1)) continue;
-                out.add(new ChunkPos(centerX + dx, centerZ + dz));
-            }
+        void close() {
+            for (ChunkPos pos : held.keySet())
+                level.getChunkSource().removeRegionTicket(DESTRUCTION_TICKET, pos, 0, id);
+            held.clear();
+            pending.clear();
         }
     }
 
     private void scheduleDestructionPipeline(ServerLevel level, List<DestructionStage> muzzleStages,
                                              List<DestructionStage> impactStages, AtomicBoolean running) {
+        ChunkRequests requests = new ChunkRequests(level, running);
         Queue<DestructionStage> muzzleZone = new ArrayDeque<>(muzzleStages);
         Queue<DestructionStage> impactZone = new ArrayDeque<>(impactStages);
 
         // One violent bite the instant the beam fires, then budgeted ticks.
-        advanceZone(level, muzzleZone, System.nanoTime(), RELEASE_NANO_BUDGET / 2);
-        advanceZone(level, impactZone, System.nanoTime(), RELEASE_NANO_BUDGET / 2);
+        try {
+            advanceZone(level, muzzleZone, System.nanoTime(), RELEASE_NANO_BUDGET / 2, requests);
+            advanceZone(level, impactZone, System.nanoTime(), RELEASE_NANO_BUDGET / 2, requests);
+        } catch (RuntimeException | Error failure) {
+            running.set(false);
+            requests.close();
+            throw failure;
+        }
         if (muzzleZone.isEmpty() && impactZone.isEmpty()) {
             running.set(false);
             return;
@@ -603,52 +570,74 @@ public class BorosCollapsingStarCannon implements Skill {
         // [0] = current budget in nanos, [1] = nanoTime of the previous run.
         long[] pacing = {START_TICK_BUDGET, 0L};
         TickScheduler.scheduleWithCondition(Duration.ofMillis(50), () -> {
-            long now = System.nanoTime();
-            long budget = pacing[0];
-            if (pacing[1] != 0L) {
-                long interval = now - pacing[1];
-                if (interval < HEALTHY_TICK_NANOS) {
-                    // Server is holding 20 TPS with room to spare: push harder.
-                    budget = Math.min((long) (budget * 1.25), MAX_TICK_BUDGET);
-                } else if (interval > LAGGING_TICK_NANOS) {
-                    // Ticks are stretching: we are the likely culprit, back off.
-                    budget = Math.max((long) (budget * 0.55), MIN_TICK_BUDGET);
+            try {
+                long now = System.nanoTime();
+                long budget = pacing[0];
+                if (pacing[1] != 0L) {
+                    long interval = now - pacing[1];
+                    if (interval < HEALTHY_TICK_NANOS) {
+                        // Server is holding 20 TPS with room to spare: push harder.
+                        budget = Math.min((long) (budget * 1.25), MAX_TICK_BUDGET);
+                    } else if (interval > LAGGING_TICK_NANOS) {
+                        // Ticks are stretching: we are the likely culprit, back off.
+                        budget = Math.max((long) (budget * 0.55), MIN_TICK_BUDGET);
+                    }
+                    pacing[0] = budget;
                 }
-                pacing[0] = budget;
+                pacing[1] = now;
+
+                // Both ends of the beam erupt at once; whatever one zone leaves
+                // unused, the other consumes.
+                long half = budget / 2;
+                Queue<DestructionStage> first = tick.get() % 2 == 0 ? muzzleZone : impactZone;
+                Queue<DestructionStage> second = tick.get() % 2 == 0 ? impactZone : muzzleZone;
+                long firstStart = System.nanoTime();
+                advanceZone(level, first, firstStart, half, requests);
+                long secondStart = System.nanoTime();
+                advanceZone(level, second, secondStart, budget - (secondStart - firstStart), requests);
+
+                if (tick.getAndIncrement() % 2 == 0 && lastDestroyed != null) {
+                    level.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
+                            lastDestroyed.getX() + 0.5, lastDestroyed.getY() + 0.5, lastDestroyed.getZ() + 0.5,
+                            2, 2.6, 2.6, 2.6, 0.08);
+                    level.sendParticles(ParticleTypes.ELECTRIC_SPARK,
+                            lastDestroyed.getX() + 0.5, lastDestroyed.getY() + 0.5, lastDestroyed.getZ() + 0.5,
+                            36, 4.0, 4.0, 4.0, 0.35);
+                }
+
+                boolean finished = muzzleZone.isEmpty() && impactZone.isEmpty();
+                if (finished) running.set(false);
+                return finished;
+            } catch (RuntimeException | Error failure) {
+                running.set(false);
+                requests.close();
+                throw failure;
             }
-            pacing[1] = now;
-
-            // Both ends of the beam erupt at once; whatever one zone leaves
-            // unused, the other consumes.
-            long half = budget / 2;
-            long muzzleStart = System.nanoTime();
-            advanceZone(level, muzzleZone, muzzleStart, half);
-            long impactStart = System.nanoTime();
-            advanceZone(level, impactZone, impactStart, budget - (impactStart - muzzleStart));
-
-            if (tick.getAndIncrement() % 2 == 0 && lastDestroyed != null) {
-                level.sendParticles(ParticleTypes.EXPLOSION_EMITTER,
-                        lastDestroyed.getX() + 0.5, lastDestroyed.getY() + 0.5, lastDestroyed.getZ() + 0.5,
-                        2, 2.6, 2.6, 2.6, 0.08);
-                level.sendParticles(ParticleTypes.ELECTRIC_SPARK,
-                        lastDestroyed.getX() + 0.5, lastDestroyed.getY() + 0.5, lastDestroyed.getZ() + 0.5,
-                        36, 4.0, 4.0, 4.0, 0.35);
-            }
-
-            boolean finished = muzzleZone.isEmpty() && impactZone.isEmpty();
-            if (finished) running.set(false);
-            return finished;
         });
     }
 
-    private void advanceZone(ServerLevel level, Queue<DestructionStage> zone, long start, long nanoBudget) {
-        while (!zone.isEmpty() && System.nanoTime() - start < nanoBudget) {
-            if (zone.peek().advance(level, start, nanoBudget)) {
-                zone.poll();
-            } else {
-                // Budget exhausted or the stage is waiting on chunks to load.
-                break;
+    private static final java.util.Map<net.minecraft.server.MinecraftServer, long[]> SERVER_BUDGETS =
+            new java.util.WeakHashMap<>();
+
+    private void advanceZone(ServerLevel level, Queue<DestructionStage> zone, long start, long nanoBudget, ChunkRequests requests) {
+        long[] shared = SERVER_BUDGETS.computeIfAbsent(level.getServer(), key -> new long[]{-1, 0, 0});
+        long tick = level.getServer().getTickCount();
+        if (shared[0] != tick) { shared[0] = tick; shared[1] = 0; shared[2] = 0; }
+        nanoBudget = Math.min(nanoBudget, MAX_TICK_BUDGET - shared[1]);
+        if (nanoBudget <= 0 || shared[2] >= 8 || zone.isEmpty()) return;
+        long began = System.nanoTime();
+        try (BlastTerrainBatch batch = new BlastTerrainBatch(level, (int) (8 - shared[2]))) {
+            activeBatch = batch;
+            activeRequests = requests;
+            while (!zone.isEmpty() && System.nanoTime() - start < nanoBudget) {
+                if (zone.peek().advance(level, start, nanoBudget)) zone.poll();
+                else break;
             }
+            shared[2] += batch.changedChunks();
+        } finally {
+            activeBatch = null;
+            activeRequests = null;
+            shared[1] += System.nanoTime() - began;
         }
     }
 
@@ -659,9 +648,11 @@ public class BorosCollapsingStarCannon implements Skill {
                     8, 0.35, 0.35, 0.35, 0.18);
             lastDestroyed = pos.immutable();
         }
-        level.setBlock(pos, Blocks.AIR.defaultBlockState(), BLOCK_UPDATE_FLAGS);
+        activeBatch.remove(pos);
     }
 
+    private BlastTerrainBatch activeBatch;
+    private ChunkRequests activeRequests;
     private int destroyCounter;
     private BlockPos lastDestroyed;
 
@@ -670,189 +661,26 @@ public class BorosCollapsingStarCannon implements Skill {
         boolean advance(ServerLevel level, long budgetStart, long nanoBudget);
     }
 
-    /**
-     * Visits every column within [minRadius, maxRadius] in order of increasing
-     * Euclidean distance from the center, so destruction spreads as a growing
-     * circle instead of a square wave. The sorted offset table is built lazily
-     * on the first tick (and freed with the stage), and the walk resumes from a
-     * cursor so it can pause/resume within the per-tick budget.
-     */
-    private abstract class RadialStage implements DestructionStage {
-        protected final int centerX;
-        protected final int centerY;
-        protected final int centerZ;
-        private final int minRadius;
-        private final int maxRadius;
-        private int[] offsets; // (dx,dz) packed, ordered by squared distance
-        private int cursor;
-        // Columns whose chunks were still loading (region tickets are async);
-        // they are retried until they arrive or the deadline passes.
-        private final List<Integer> deferred = new ArrayList<>();
-        private long chunkWaitDeadline;
-
-        RadialStage(Vec3 center, int minRadius, int maxRadius) {
-            this.centerX = (int) Math.floor(center.x);
-            this.centerY = (int) Math.floor(center.y);
-            this.centerZ = (int) Math.floor(center.z);
-            this.minRadius = minRadius;
-            this.maxRadius = maxRadius;
-        }
-
-        /**
-         * Orders every column in the band by squared distance via a counting
-         * sort (O(n), no comparisons or sqrt), so the destruction front is an
-         * exact expanding circle. Cheap enough (~3 ms worst case) to build on
-         * demand and let the GC reclaim once the stage finishes.
-         */
-        private void buildOffsets() {
-            long maxSq = (long) maxRadius * maxRadius;
-            long minSq = (long) minRadius * minRadius;
-            int[] count = new int[(int) maxSq + 2];
-            for (int dx = -maxRadius; dx <= maxRadius; dx++) {
-                for (int dz = -maxRadius; dz <= maxRadius; dz++) {
-                    long distSq = (long) dx * dx + (long) dz * dz;
-                    if (distSq > maxSq || distSq < minSq) continue;
-                    count[(int) distSq + 1]++;
-                }
-            }
-            int total = 0;
-            for (int i = 1; i < count.length; i++) {
-                total += count[i];
-                count[i] = total; // count[d] = start index of distSq band d
-            }
-            offsets = new int[total];
-            for (int dx = -maxRadius; dx <= maxRadius; dx++) {
-                for (int dz = -maxRadius; dz <= maxRadius; dz++) {
-                    long distSq = (long) dx * dx + (long) dz * dz;
-                    if (distSq > maxSq || distSq < minSq) continue;
-                    offsets[count[(int) distSq]++] = ((dx + 512) << 11) | (dz + 512);
-                }
-            }
-        }
-
-        @Override
-        public boolean advance(ServerLevel level, long budgetStart, long nanoBudget) {
-            if (offsets == null) {
-                buildOffsets();
-                chunkWaitDeadline = System.currentTimeMillis() + 45_000L;
-            }
-            while (cursor < offsets.length) {
-                if (System.nanoTime() - budgetStart >= nanoBudget) return false;
-
-                int v = offsets[cursor++];
-                int dx = ((v >> 11) & 1023) - 512;
-                int dz = (v & 1023) - 512;
-                if (!level.hasChunk((centerX + dx) >> 4, (centerZ + dz) >> 4)) {
-                    deferred.add(v);
-                    continue;
-                }
-                processColumn(level, dx, dz);
-            }
-            if (deferred.isEmpty() || System.currentTimeMillis() > chunkWaitDeadline) return true;
-
-            // Re-arm with the waiting columns and yield until the next tick.
-            offsets = new int[deferred.size()];
-            for (int i = 0; i < offsets.length; i++) offsets[i] = deferred.get(i);
-            deferred.clear();
-            cursor = 0;
-            return false;
-        }
-
-        protected abstract void processColumn(ServerLevel level, int dx, int dz);
-    }
-
-    /** The deep annihilation crater: ellipsoid bowl + flared top removal. */
-    private class DeepCraterStage extends RadialStage {
-        private final int craterRadius;
-        private final int depth;
-        private final int topRemovalHeight;
-        private final float power;
-        private final int topRadius;
-        private final Vec3 center;
-
-        DeepCraterStage(Vec3 center, int horizontalRadius, int depth, int topRemovalHeight, float power) {
-            super(center, 0, (int) Math.ceil(horizontalRadius * 1.35));
-            this.center = center;
-            this.craterRadius = horizontalRadius;
-            this.depth = depth;
-            this.topRemovalHeight = topRemovalHeight;
-            this.power = power;
-            this.topRadius = (int) Math.ceil(horizontalRadius * 1.35);
-        }
-
-        @Override
-        protected void processColumn(ServerLevel level, int dx, int dz) {
-            double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-            double noise = areaNoise(centerX + dx, centerZ + dz);
-            double noisyCraterRadius = craterRadius * (0.9 + noise * 0.16);
-            double noisyTopRadius = topRadius * (0.88 + noise * 0.14);
-            if (horizontalDistance > noisyTopRadius) return;
-
-            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-            for (int dy = -depth; dy <= topRemovalHeight; dy++) {
-                double strength = craterProfileStrength(horizontalDistance, dy, noisyCraterRadius, noisyTopRadius, depth, topRemovalHeight);
-                if (strength <= 0.0) continue;
-
-                pos.set(centerX + dx, centerY + dy, centerZ + dz);
-                BlockState state = level.getBlockState(pos);
-                if (shouldDisintegrateArea(level, pos, state, strength, power)) {
-                    destroyBlock(level, pos, state);
-                }
-            }
-        }
-    }
-
-    /** Spherical blast pocket with noisy edges (muzzle core / impact core). */
-    private class RadialBlastStage extends RadialStage {
-        private final Vec3 center;
-        private final int horizontalRadius;
-        private final int downRadius;
-        private final int upRadius;
-        private final float power;
-
-        RadialBlastStage(Vec3 center, int horizontalRadius, int downRadius, int upRadius, float power) {
-            super(center, 0, horizontalRadius);
-            this.center = center;
-            this.horizontalRadius = horizontalRadius;
-            this.downRadius = downRadius;
-            this.upRadius = upRadius;
-            this.power = power;
-        }
-
-        @Override
-        protected void processColumn(ServerLevel level, int dx, int dz) {
-            double horizontalDistance = Math.sqrt(dx * dx + dz * dz);
-            double noisyRadius = horizontalRadius * (0.92 + 0.13 * areaNoise(centerX + dx, centerZ + dz));
-            if (horizontalDistance > noisyRadius) return;
-
-            double normalized = horizontalDistance / Math.max(1.0, noisyRadius);
-            double verticalFactor = Math.sqrt(Math.max(0.0, 1.0 - normalized * normalized));
-            int minY = centerY - Math.max(2, (int) Math.ceil(downRadius * verticalFactor));
-            int maxY = centerY + Math.max(2, (int) Math.ceil(upRadius * verticalFactor));
-
-            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
-            for (int y = minY; y <= maxY; y++) {
-                pos.set(centerX + dx, y, centerZ + dz);
-                BlockState state = level.getBlockState(pos);
-                if (shouldDisintegrate(level, pos, state, center, noisyRadius, power)) {
-                    destroyBlock(level, pos, state);
-                }
-            }
-        }
-    }
-
     /** Carves the widening tunnel the beam drills through the world. */
     private class BeamTrenchStage implements DestructionStage {
         private final Vec3 start;
         private final Vec3 look;
         private final double baseRadius;
+        private final int samples;
         private int sample;
-        // Samples waiting for their chunks to load (see forceLoadDestructionArea).
+        private int voxelX, voxelY, voxelZ;
+        private int voxelMinX, voxelMinY, voxelMinZ, voxelMaxX, voxelMaxY, voxelMaxZ;
+        private int activeSample = -1;
+        private Vec3 sampleCenter;
+        private double sampleRadius;
+        private boolean sampleMissing;
+        // Samples waiting for their intersecting chunks to load.
         private final List<Integer> deferredSamples = new ArrayList<>();
         private Queue<Integer> retryQueue;
         private long chunkWaitDeadline;
 
-        BeamTrenchStage(Vec3 start, Vec3 look, double baseRadius) {
+        BeamTrenchStage(Vec3 start, Vec3 look, double baseRadius, double length) {
+            this.samples = Math.max(1, Math.min(BEAM_SAMPLES, (int) Math.ceil(length / BEAM_STEP) + 1));
             this.start = start;
             this.look = look;
             this.baseRadius = baseRadius;
@@ -866,130 +694,61 @@ public class BorosCollapsingStarCannon implements Skill {
             }
             BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
             while (System.nanoTime() - budgetStart < nanoBudget) {
-                int currentSample;
-                if (sample < BEAM_SAMPLES) {
-                    currentSample = sample;
-                    sample += 2;
-                } else if (retryQueue != null && !retryQueue.isEmpty()) {
-                    currentSample = retryQueue.poll();
-                } else if (!deferredSamples.isEmpty() && System.currentTimeMillis() <= chunkWaitDeadline) {
-                    // Re-arm the waiting samples and yield until the next tick.
-                    retryQueue = new ArrayDeque<>(deferredSamples);
-                    deferredSamples.clear();
-                    return false;
-                } else {
-                    return true;
+                if (activeSample < 0) {
+                    if (sample < samples) {
+                        activeSample = sample;
+                        sample += 2;
+                    } else if (retryQueue != null && !retryQueue.isEmpty()) {
+                        activeSample = retryQueue.poll();
+                    } else if (!deferredSamples.isEmpty() && System.currentTimeMillis() <= chunkWaitDeadline) {
+                        retryQueue = new ArrayDeque<>(deferredSamples);
+                        deferredSamples.clear();
+                        return false;
+                    } else return true;
+                    sampleRadius = baseRadius + (double) activeSample / Math.max(1, samples - 1) * 11.5;
+                    sampleCenter = start.add(look.scale(activeSample * BEAM_STEP));
+                    voxelMinX = (int) Math.floor(sampleCenter.x - sampleRadius);
+                    voxelMinY = Math.max(level.getMinBuildHeight(), (int) Math.floor(sampleCenter.y - sampleRadius));
+                    voxelMinZ = (int) Math.floor(sampleCenter.z - sampleRadius);
+                    voxelMaxX = (int) Math.ceil(sampleCenter.x + sampleRadius);
+                    voxelMaxY = Math.min(level.getMaxBuildHeight() - 1, (int) Math.ceil(sampleCenter.y + sampleRadius));
+                    voxelMaxZ = (int) Math.ceil(sampleCenter.z + sampleRadius);
+                    voxelX = voxelMinX;
+                    voxelY = voxelMinY;
+                    voxelZ = voxelMinZ;
+                    sampleMissing = false;
                 }
-
-                double progress = (double) currentSample / (BEAM_SAMPLES - 1);
-                double radius = baseRadius + progress * 11.5;
-                Vec3 center = start.add(look.scale(currentSample * BEAM_STEP));
-                if (!level.hasChunk(((int) Math.floor(center.x)) >> 4, ((int) Math.floor(center.z)) >> 4)) {
-                    deferredSamples.add(currentSample);
-                    continue;
-                }
-
-                int minX = (int) Math.floor(center.x - radius);
-                int minY = (int) Math.floor(center.y - radius);
-                int minZ = (int) Math.floor(center.z - radius);
-                int maxX = (int) Math.ceil(center.x + radius);
-                int maxY = (int) Math.ceil(center.y + radius);
-                int maxZ = (int) Math.ceil(center.z + radius);
-
-                for (int x = minX; x <= maxX; x++) {
-                    for (int y = minY; y <= maxY; y++) {
-                        for (int z = minZ; z <= maxZ; z++) {
-                            pos.set(x, y, z);
-                            BlockState state = level.getBlockState(pos);
-                            if (shouldDisintegrate(level, pos, state, center, radius, 900.0f)) {
+                if (voxelMinY <= voxelMaxY) {
+                    while (voxelX <= voxelMaxX) {
+                        if (System.nanoTime() - budgetStart >= nanoBudget
+                                || !activeBatch.canVisit(voxelX, voxelZ)) return false;
+                        if (level.getChunkSource().getChunkNow(voxelX >> 4, voxelZ >> 4) == null) {
+                            activeRequests.request(voxelX, voxelZ);
+                            sampleMissing = true;
+                        } else {
+                            pos.set(voxelX, voxelY, voxelZ);
+                            BlockState state = activeBatch.state(pos);
+                            if (shouldDisintegrate(level, pos, state, sampleCenter, sampleRadius, 900.0f))
                                 destroyBlock(level, pos, state);
+                        }
+                        if (++voxelZ > voxelMaxZ) {
+                            voxelZ = voxelMinZ;
+                            if (++voxelY > voxelMaxY) {
+                                voxelY = voxelMinY;
+                                voxelX++;
                             }
                         }
                     }
                 }
+                if (sampleMissing) deferredSamples.add(activeSample);
+                activeSample = -1;
             }
             // Budget exhausted mid-walk.
             return false;
         }
     }
 
-    /**
-     * Wide surface leveling: outside the main crater the ground is
-     * scraped a few blocks deep, shallower with distance (plus noise for a
-     * ragged edge), until only surface soil and trees are gone and the terrain
-     * fades back to untouched Minecraft.
-     */
-    private class SurfaceScrapeStage extends RadialStage {
-        private final int innerRadius;
-        private final int outerRadius;
-        private final int maxDepth;
-
-        SurfaceScrapeStage(Vec3 center, int innerRadius, int outerRadius, int maxDepth) {
-            super(center, innerRadius, outerRadius);
-            this.innerRadius = innerRadius;
-            this.outerRadius = outerRadius;
-            this.maxDepth = maxDepth;
-        }
-
-        @Override
-        protected void processColumn(ServerLevel level, int dx, int dz) {
-            int x = centerX + dx;
-            int z = centerZ + dz;
-
-            // Euclidean distance keeps the leveling circular; the square ring
-            // walk is only an iteration order, so its corners must be trimmed.
-            double dist = Math.sqrt((double) dx * dx + (double) dz * dz);
-            if (dist > outerRadius) return;
-
-            double t = Math.min(1.0, Math.max(0.0, (dist - innerRadius) / Math.max(1, outerRadius - innerRadius)));
-            double noise = areaNoise(x, z);
-
-            // Ragged edge: with distance, more and more columns are spared.
-            if ((noise * 0.5 + 0.5) < (t - 0.55) * 1.9) return;
-
-            double falloff = Math.pow(1.0 - t, 1.6);
-            int depth = (int) Math.round(maxDepth * falloff * (0.8 + 0.4 * noise));
-            // Near the crater rim even stone is shaved; farther out only soft
-            // surface material (dirt, sand, logs, leaves) is stripped.
-            float maxResistance = t < 0.25 ? 9.0f : 2.5f;
-
-            int y = level.getHeight(Heightmap.Types.WORLD_SURFACE, x, z) - 1;
-            BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(x, y, z);
-
-            // Strip tree canopies completely so no floating leaves remain.
-            int guard = 0;
-            while (y > level.getMinBuildHeight() && guard++ < 48) {
-                pos.setY(y);
-                BlockState state = level.getBlockState(pos);
-                if (state.isAir()) {
-                    y--;
-                    continue;
-                }
-                if (state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES)) {
-                    destroyBlock(level, pos, state);
-                    y--;
-                    continue;
-                }
-                break;
-            }
-
-            // Shave the ground itself.
-            int removed = 0;
-            while (removed < depth && y > level.getMinBuildHeight()) {
-                pos.setY(y);
-                BlockState state = level.getBlockState(pos);
-                if (!state.isAir()) {
-                    if (state.is(Blocks.BEDROCK) || state.getDestroySpeed(level, pos) < 0) break;
-                    if (state.getBlock().getExplosionResistance() > maxResistance) break;
-                    destroyBlock(level, pos, state);
-                }
-                removed++;
-                y--;
-            }
-        }
-    }
-
-    private void finishImpact(ServerLevel level, Player player, Vec3 impact, Vec3 look) {
+    private void finishImpact(ServerLevel level, LivingEntity player, Vec3 impact, Vec3 look) {
         level.playSound(null, player.getX(), player.getY(), player.getZ(),
                 SoundEvents.ENDER_DRAGON_DEATH, SoundSource.PLAYERS, 1.0f, 0.35f);
         level.playSound(null, impact.x, impact.y, impact.z,
@@ -1072,7 +831,7 @@ public class BorosCollapsingStarCannon implements Skill {
         }
     }
 
-    private void damageShockwave(ServerLevel level, Player player, DamageSource source, Vec3 impact, double radius, float damage) {
+    private void damageShockwave(ServerLevel level, LivingEntity player, DamageSource source, Vec3 impact, double radius, float damage) {
         AABB area = new AABB(impact.subtract(radius, radius * 0.55, radius), impact.add(radius, radius * 0.55, radius));
         List<LivingEntity> entities = level.getEntitiesOfClass(LivingEntity.class, area, e -> e != player && e.isAlive());
         for (LivingEntity entity : entities) {

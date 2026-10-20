@@ -13,6 +13,8 @@ public class EntityRenderersEventHandler {
 
     @SubscribeEvent
     public static void registerRenderers(EntityRenderersEvent.RegisterRenderers event) {
+        event.registerEntityRenderer(com.onepunchcrafts.common.entity.ModEntities.BOROS.get(),
+                com.onepunchcrafts.client.render.BorosNpcRenderer::new);
         event.registerBlockEntityRenderer(PORTAL_BLOCK_ENTITY.get(), PortalBlockEntityRenderer::new);
     }
 }

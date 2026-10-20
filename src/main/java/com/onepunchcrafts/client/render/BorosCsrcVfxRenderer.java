@@ -27,6 +27,7 @@ import static com.onepunchcrafts.client.render.VfxQuadBatch.stableSide;
 @Mod.EventBusSubscriber(modid = MODID, value = Dist.CLIENT)
 public class BorosCsrcVfxRenderer {
     private static final List<CsrcEffect> EFFECTS = new CopyOnWriteArrayList<>();
+    private static final java.util.Map<Integer,net.minecraft.client.resources.sounds.SoundInstance> CHARGE_SOUNDS=new java.util.HashMap<>();
     // Must cover the shader's longest afterglow (ARCS_AFTERGLOW, 6.5s) so the
     // surface shockwaves finish walking before the post effect is dropped.
     private static final int AFTERGLOW_TICKS = 134;
@@ -41,19 +42,33 @@ public class BorosCsrcVfxRenderer {
                 fireTicks, impact, impactRadius, now));
         // Like the anime: the scream starts right at the release, not at the
         // beginning of the charge (the clip leads the beam by ~0.3s).
-        PENDING_SHOUTS.add(new PendingShout(now + Math.max(0, chargeTicks - 6), start));
+        PENDING_SHOUTS.add(new PendingShout(casterId, now + Math.max(0, chargeTicks - 6), start));
         // The charge soundtrack from the show (heartbeat double-thump, the
         // background music ducking, the held-breath pause) is cut to end
         // exactly where the shout begins, so playing it at charge start makes
         // the whole sequence seamless.
-        minecraft.level.playLocalSound(start.x, start.y, start.z,
-                RegisterSounds.CSRC_CHARGE.get(), SoundSource.PLAYERS,
-                2.1f * ClientConfig.CSRC_MUSIC_VOLUME.get().floatValue(), 1.0f, false);
+        var sound=new net.minecraft.client.resources.sounds.SimpleSoundInstance(RegisterSounds.CSRC_CHARGE.get(),
+                SoundSource.PLAYERS,2.1f*ClientConfig.CSRC_MUSIC_VOLUME.get().floatValue(),1,
+                net.minecraft.util.RandomSource.create(),start.x,start.y,start.z);
+        var previous=CHARGE_SOUNDS.put(casterId,sound);
+        if(previous!=null)minecraft.getSoundManager().stop(previous);
+        minecraft.getSoundManager().play(sound);
         beginCinematicCamera(minecraft, casterId, chargeTicks, now);
     }
 
-    private record PendingShout(long dueTick, Vec3 pos) {}
+    private record PendingShout(int casterId, long dueTick, Vec3 pos) {}
     private static final List<PendingShout> PENDING_SHOUTS = new CopyOnWriteArrayList<>();
+
+    /** Interrupt only this caster's unreleased charge; already-fired explosions keep their lifetime. */
+    public static void cancelCharge(int casterId) {
+        Minecraft mc=Minecraft.getInstance();
+        if(mc.level==null)return;
+        long now=mc.level.getGameTime();
+        EFFECTS.removeIf(effect->effect.casterId==casterId && now-effect.createdTick<effect.chargeTicks);
+        PENDING_SHOUTS.removeIf(shout->shout.casterId==casterId);
+        var sound=CHARGE_SOUNDS.remove(casterId);
+        if(sound!=null)mc.getSoundManager().stop(sound);
+    }
 
     /** Boros screams the attack name; each player hears their configured language. */
     private static void playShout(Minecraft minecraft, Vec3 start) {
@@ -125,6 +140,8 @@ public class BorosCsrcVfxRenderer {
         if (event.phase != TickEvent.Phase.END) return;
         Minecraft minecraft = Minecraft.getInstance();
         if (minecraft.level == null) {
+            for(var sound:CHARGE_SOUNDS.values())minecraft.getSoundManager().stop(sound);
+            CHARGE_SOUNDS.clear();
             EFFECTS.clear();
             PENDING_SHOUTS.clear();
             restoreCinematicCamera(minecraft);
@@ -138,12 +155,20 @@ public class BorosCsrcVfxRenderer {
         for (PendingShout shout : PENDING_SHOUTS) {
             if (now >= shout.dueTick) {
                 playShout(minecraft, shout.pos);
+                CHARGE_SOUNDS.remove(shout.casterId);
                 PENDING_SHOUTS.remove(shout);
             }
         }
         Iterator<CsrcEffect> iterator = EFFECTS.iterator();
         while (iterator.hasNext()) {
             CsrcEffect effect = iterator.next();
+            Entity caster=minecraft.level.getEntity(effect.casterId);
+            if(now-effect.createdTick>4 && now-effect.createdTick<effect.chargeTicks
+                    && caster instanceof com.onepunchcrafts.common.entity.BorosEntity npc
+                    && (!npc.isAlive() || npc.action()!=com.onepunchcrafts.runtime.combat.BorosNpcRules.Action.CSRC)) {
+                cancelCharge(effect.casterId);
+                continue;
+            }
             if (now - effect.createdTick > effect.totalTicks() + 6L) {
                 EFFECTS.remove(effect);
             }
@@ -246,7 +271,7 @@ public class BorosCsrcVfxRenderer {
         if (caster == null) return effect.start;
 
         double x = Mth.lerp(partialTick, caster.xo, caster.getX());
-        double y = Mth.lerp(partialTick, caster.yo, caster.getY()) + caster.getBbHeight() * 0.62;
+        double y = Mth.lerp(partialTick, caster.yo, caster.getY()) + caster.getBbHeight() * (caster instanceof com.onepunchcrafts.common.entity.BorosEntity ? .75 : .62);
         double z = Mth.lerp(partialTick, caster.zo, caster.getZ());
         return new Vec3(x, y, z).add(effect.direction.scale(0.32));
     }

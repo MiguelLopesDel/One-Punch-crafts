@@ -21,19 +21,19 @@ import com.onepunchcrafts.runtime.combat.BorosMitigationInterceptor;
 
 /** VanillaOutbound Adapter: the sole runtime owner of hurt()/fallback mutation. */
 public final class MinecraftDamageAdapter implements DamageTarget, DamageApplier {
-    private record ActiveStrike(ServerPlayer attacker, LivingEntity target, DamageSpec spec) {}
+    private record ActiveStrike(LivingEntity attacker, LivingEntity target, DamageSpec spec) {}
     private static final ThreadLocal<ActiveStrike> ACTIVE_STRIKE = new ThreadLocal<>();
 
     /** Vanilla uses player_attack for many techniques; retain the exact move during synchronous hurt. */
-    static DamageSpec activeStrike(LivingEntity attacker, LivingEntity target) {
+    public static DamageSpec activeStrike(LivingEntity attacker, LivingEntity target) {
         ActiveStrike active = ACTIVE_STRIKE.get();
         return active != null && active.attacker == attacker && active.target == target ? active.spec : null;
     }
 
-    private final ServerPlayer attacker;
+    private final LivingEntity attacker;
     private final LivingEntity target;
 
-    public MinecraftDamageAdapter(ServerPlayer attacker, LivingEntity target) {
+    public MinecraftDamageAdapter(LivingEntity attacker, LivingEntity target) {
         this.attacker = attacker;
         this.target = target;
     }
@@ -42,7 +42,14 @@ public final class MinecraftDamageAdapter implements DamageTarget, DamageApplier
     @Override public double health() { return target.getHealth(); }
     @Override public boolean alive() { return target.isAlive(); }
     @Override public boolean hasTag(Id tag) {
+        if (target instanceof com.onepunchcrafts.common.entity.BorosEntity boros) {
+            if (tag.equals(BorosMitigationInterceptor.BOROS_TARGET)) return true;
+            if (tag.equals(BorosMitigationInterceptor.RELEASED)) return boros.form() == 1;
+            return tag.equals(BorosMitigationInterceptor.METEORIC) && boros.form() == 2;
+        }
         if (!(target instanceof ServerPlayer player)) return false;
+        if (tag.equals(com.onepunchcrafts.runtime.combat.DamagePipeline.SAITAMA_TARGET)
+                && SaitamaHealthGuard.protects(player)) return true;
         var data = HelpUtility.getSkillData(player);
         if (data.getPowerState().tags().contains(tag)) return true;
         if (!(data.getSkillPack() instanceof BorosPack boros)) return false;
@@ -69,7 +76,15 @@ public final class MinecraftDamageAdapter implements DamageTarget, DamageApplier
     @Override public ApplyResult force(DamageContext context, ApplyResult deniedResult) {
         if (target instanceof Player player && (player.isCreative() || player.isSpectator())) return deniedResult;
         target.invulnerableTime = 0;
-        target.hurt(attacker.serverLevel().damageSources().fellOutOfWorld(), (float) context.spec().amount());
+        target.hurt(((net.minecraft.server.level.ServerLevel) attacker.level()).damageSources().fellOutOfWorld(), (float) context.spec().amount());
+        if (!target.isAlive()) return result(deniedResult.healthBefore(), Method.FALLBACK_DAMAGE);
+
+        // Use the engine's command-kill damage and lifecycle before direct health
+        // writes. Custom entities can reject ordinary death yet support this API.
+        target.hurt(((net.minecraft.server.level.ServerLevel) attacker.level()).damageSources().genericKill(), Float.MAX_VALUE);
+        if (!target.isAlive()) return result(deniedResult.healthBefore(), Method.FALLBACK_DAMAGE);
+        target.kill();
+        if (target.isRemoved()) return result(deniedResult.healthBefore(), Method.ENTITY_REMOVAL);
         if (!target.isAlive()) return result(deniedResult.healthBefore(), Method.FALLBACK_DAMAGE);
 
         target.setHealth(0);
@@ -79,8 +94,13 @@ public final class MinecraftDamageAdapter implements DamageTarget, DamageApplier
     }
 
     private DamageSource source(DamageSpec spec) {
-        if (spec.tier() != DamageTier.SERIOUS) return attacker.damageSources().playerAttack(attacker);
-        Holder<DamageType> holder = attacker.serverLevel().registryAccess()
+        if (spec.tier() != DamageTier.SERIOUS) {
+            if (spec.tags().contains(Id.parse("onepunchcrafts:damage/projectile")))
+                return attacker.damageSources().mobProjectile(attacker, attacker);
+            return attacker instanceof Player player ? attacker.damageSources().playerAttack(player)
+                    : attacker.damageSources().mobAttack(attacker);
+        }
+        Holder<DamageType> holder = ((net.minecraft.server.level.ServerLevel) attacker.level()).registryAccess()
                 .registryOrThrow(Registries.DAMAGE_TYPE).getHolderOrThrow(DamagesRegistry.SERIOUS_PUNCH);
         return new DamageSourceMod(holder, attacker, attacker);
     }

@@ -105,7 +105,6 @@ public class BorosPack extends SyncableSkillPack {
     @Syncable(key = "borosmeteoricmode", strategy = SyncStrategy.TOGGLE)
     private boolean meteoricBurstActive = false;
 
-    @Setter
     @Getter
     @Syncable(key = "borosflight", strategy = SyncStrategy.TOGGLE)
     private boolean flightActive = false;
@@ -114,6 +113,13 @@ public class BorosPack extends SyncableSkillPack {
     @Getter
     @Syncable(key = "borosdestruction", strategy = SyncStrategy.TOGGLE)
     private boolean destructiveMode = true;
+
+    public void stopPropulsion() { propulsionSpeed=0; }
+
+    public void setFlightActive(boolean active) {
+        if (flightActive != active) propulsionSpeed = 0;
+        flightActive = active;
+    }
 
     private boolean infiniteEnergy = false;
 
@@ -150,6 +156,10 @@ public class BorosPack extends SyncableSkillPack {
       // Posição Y do tick anterior
     private int ticksNotMovingHorizontally = 0; // Conta ticks parado (para detectar "preso")
 
+    private double propulsionSpeed;
+    private Vec3 lastFlightRequest=Vec3.ZERO;
+    private long lastFlightResync=Long.MIN_VALUE;
+    private int movementInputAge;
     private boolean inputForward;
     private boolean inputBackward;
     private boolean inputLeft;
@@ -349,6 +359,12 @@ public class BorosPack extends SyncableSkillPack {
     @Override
     public void tick(TickEvent.PlayerTickEvent event) {
         if (event.phase == TickEvent.Phase.END && event.player instanceof ServerPlayer serverPlayer) {
+            var maximum=serverPlayer.getAttribute(Attributes.MAX_HEALTH);
+            if(maximum!=null && maximum.getBaseValue()!=MAX_HEALTH) {
+                double previous=serverPlayer.getMaxHealth();
+                double share=previous>0?serverPlayer.getHealth()/previous:1;
+                maximum.setBaseValue(MAX_HEALTH);serverPlayer.setHealth((float)(serverPlayer.getMaxHealth()*share));
+            }
             decreaseTimeToUltraRegeneration();
             handleEnergySystem(serverPlayer);
             handleBorosMovement(serverPlayer);
@@ -363,6 +379,7 @@ public class BorosPack extends SyncableSkillPack {
 
     public void setMovementInput(boolean forward, boolean backward, boolean left, boolean right,
                                  boolean jump, boolean sneak, boolean sprint) {
+        this.movementInputAge = 0;
         this.inputForward = forward;
         this.inputBackward = backward;
         this.inputLeft = left;
@@ -385,14 +402,19 @@ public class BorosPack extends SyncableSkillPack {
         if (burstStepCooldown > 0) burstStepCooldown--;
         if (comboWindowTicks > 0) comboWindowTicks--;
 
-        if (player.isSpectator()) {
+        if (!player.isAlive() || player.isSpectator() || player.isPassenger()) {
             resetMovementState();
+            propulsionSpeed = 0;
             return;
         }
 
+        if (++movementInputAge > 10) {
+            inputForward = inputBackward = inputLeft = inputRight = inputJump = inputSneak = inputSprint = false;
+        }
         if (flightActive) {
             handleEnergyPropulsion(player);
         } else {
+            propulsionSpeed = 0;
             handleGroundAndAirMomentum(player);
         }
     }
@@ -407,105 +429,48 @@ public class BorosPack extends SyncableSkillPack {
 
         if (!consumeEnergy(tickCost)) {
             setFlightActive(false);
+            propulsionSpeed = 0;
             player.sendSystemMessage(Component.translatable("skill.boros.flight.no_energy"));
             return;
         }
 
-        Vec3 desired = getInputVector(player);
-        if (inputJump) desired = desired.add(0, 1, 0);
-        if (inputSneak) desired = desired.add(0, -1, 0);
-
-        Vec3 motion = player.getDeltaMovement();
-        double acceleration = switch (currentForm) {
-            case 0 -> 0.16;
-            case 1 -> 0.28;
-            case 2 -> 0.48;
-            default -> 0.16;
-        };
-        double maxSpeed = switch (currentForm) {
-            case 0 -> 1.25;
-            case 1 -> 2.75;
-            case 2 -> 5.25;
-            default -> 1.25;
-        };
-        if (inputSprint) {
-            acceleration *= 1.35;
-            maxSpeed *= 1.25;
-        }
-
-        Vec3 nextMotion;
-        if (desired.lengthSqr() > 0.001) {
-            Vec3 target = desired.normalize().scale(maxSpeed);
-            nextMotion = motion.lerp(target, acceleration);
-        } else {
-            nextMotion = new Vec3(motion.x * 0.78, motion.y * 0.55, motion.z * 0.78);
-        }
-
-        player.setDeltaMovement(nextMotion);
+        int keys=0;
+        if(inputForward)keys|=1;if(inputBackward)keys|=2;if(inputLeft)keys|=4;if(inputRight)keys|=8;
+        if(inputJump)keys|=16;if(inputSneak)keys|=32;if(inputSprint)keys|=64;
+        Vec3 motion=player.getDeltaMovement();
+        var computed=com.onepunchcrafts.runtime.combat.BorosPropulsionMath.step(currentForm,
+                player.getYRot(),player.getXRot(),keys,motion.x,motion.y,motion.z,propulsionSpeed);
+        propulsionSpeed=computed.speed();
+        Vec3 next=new Vec3(computed.x(),computed.y(),computed.z());
+        lastFlightRequest=next;
+        // Clearing must also work from rest: collision cannot disable the ability that clears it.
+        if(destructiveMode && next.lengthSqr()>0.000001 && ((keys&63)!=0 || next.length()>0.5))
+            com.onepunchcrafts.minecraft.BorosFlightTrail.clearPath(player,
+                    next,currentForm);
+        Vec3 allowed = com.onepunchcrafts.minecraft.GarouFlightCollision.clip(player, next, false);
+        // Keep thrust charged against an obstacle; only the actually permitted movement is applied.
+        // Releasing input or a position correction still brakes/cancels the stored thrust.
+        player.setDeltaMovement(allowed);
         player.fallDistance = 0;
-        player.hurtMarked = true;
-
-        double speed = nextMotion.length();
-        if (destructiveMode && currentForm > 0 && inputJump && nextMotion.y > 0.08) {
-            breakCeilingWhileAscending(player, nextMotion);
-        }
-
-        if (speed > 0.25) {
-            destructiveWake(player, 0.75 + currentForm * 0.85 + Math.min(speed, 5.0) * 0.25, speed);
-            impactEntities(player, nextMotion, 0.8 + currentForm * 0.45);
-        }
-
-        if (player.level().getGameTime() % 2 == 0) {
-            ServerLevel level = player.serverLevel();
-            level.sendParticles(currentForm == 2 ? ParticleTypes.SOUL_FIRE_FLAME : ParticleTypes.DRAGON_BREATH,
-                    player.getX() - nextMotion.x * 0.6,
-                    player.getY() + 0.7 - nextMotion.y * 0.3,
-                    player.getZ() - nextMotion.z * 0.6,
-                    currentForm == 2 ? 12 : 6,
-                    0.25, 0.25, 0.25, 0.08 + speed * 0.02);
-            level.sendParticles(ParticleTypes.ELECTRIC_SPARK,
-                    player.getX(), player.getY() + 0.9, player.getZ(),
-                    currentForm == 2 ? 5 : 2, 0.3, 0.3, 0.3, 0.08);
-        }
+        // The custom status packet preserves velocities beyond vanilla motion packet range.
+        player.hurtMarked = false;
+        double speed = allowed.length();
+        if (speed > 0.6) impactEntities(player, allowed, 0.8 + currentForm * 0.45);
+        com.onepunchcrafts.minecraft.BorosFlightTrail.tick(player, allowed, currentForm, destructiveMode);
     }
 
-    private void breakCeilingWhileAscending(ServerPlayer player, Vec3 motion) {
-        ServerLevel level = player.serverLevel();
-        double height = currentForm == 2 ? 5.5 : 3.25;
-        double radius = currentForm == 2 ? 1.8 : 1.15;
-        AABB ceilingArea = player.getBoundingBox()
-                .move(0, Math.max(0.35, motion.y * 0.5), 0)
-                .expandTowards(0, height, 0)
-                .inflate(radius, 0.15, radius);
-        int maxBlocks = currentForm == 2 ? 240 : 90;
-        int broken = 0;
-
-        int minX = (int) Math.floor(ceilingArea.minX);
-        int minY = (int) Math.floor(ceilingArea.minY);
-        int minZ = (int) Math.floor(ceilingArea.minZ);
-        int maxX = (int) Math.ceil(ceilingArea.maxX);
-        int maxY = (int) Math.ceil(ceilingArea.maxY);
-        int maxZ = (int) Math.ceil(ceilingArea.maxZ);
-
-        for (int y = minY; y <= maxY && broken < maxBlocks; y++) {
-            for (int x = minX; x <= maxX && broken < maxBlocks; x++) {
-                for (int z = minZ; z <= maxZ && broken < maxBlocks; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    BlockState state = level.getBlockState(pos);
-                    if (state.isAir() || state.getDestroySpeed(level, pos) < 0) continue;
-                    level.destroyBlock(pos, currentForm < 2, player);
-                    broken++;
-                }
-            }
-        }
-
-        if (broken > 0 && level.getGameTime() % 3 == 0) {
-            level.sendParticles(ParticleTypes.EXPLOSION,
-                    player.getX(), player.getY() + player.getBbHeight() + 0.25, player.getZ(),
-                    currentForm == 2 ? 3 : 1, radius * 0.35, 0.35, radius * 0.35, 0.2);
-            level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                    SoundEvents.STONE_BREAK, SoundSource.PLAYERS, 0.8f, currentForm == 2 ? 0.8f : 1.1f);
-        }
+    public void recoverFlightTerrain(ServerPlayer player,BlockPos position) {
+        long now=player.level().getGameTime();
+        if(!flightActive || position.distToCenterSqr(player.position())>64*64
+                || lastFlightResync!=Long.MIN_VALUE && now>=lastFlightResync && now-lastFlightResync<4)return;
+        lastFlightResync=now;
+        com.onepunchcrafts.runtime.combat.BorosTerrainSweep.Result result=null;
+        if(destructiveMode && lastFlightRequest.lengthSqr()>0.000001)
+            result=com.onepunchcrafts.minecraft.BorosFlightTrail.clearPath(player,lastFlightRequest,currentForm);
+        com.onepunchcrafts.minecraft.LoadedTerrainDestruction.resync(player,position);
+        var chunk=player.serverLevel().getChunkSource().getChunkNow(position.getX()>>4,position.getZ()>>4);
+        LOGGER.debug("[Boros flight] resync obstruction={} serverState={} request={} thrust={} terrain={}",
+                position,chunk==null?"unloaded":chunk.getBlockState(position),lastFlightRequest,propulsionSpeed,result);
     }
 
     private void handleGroundAndAirMomentum(ServerPlayer player) {
@@ -557,56 +522,29 @@ public class BorosPack extends SyncableSkillPack {
     }
 
     private void destructiveWake(ServerPlayer player, double radius, double speed) {
-        if (!destructiveMode || currentForm <= 0) return;
-
-        ServerLevel level = player.serverLevel();
-        AABB area = player.getBoundingBox().inflate(radius);
-        int maxBlocks = currentForm == 2 ? 180 : 65;
-        int broken = 0;
-
-        int minX = (int) Math.floor(area.minX);
-        int minY = (int) Math.floor(area.minY);
-        int minZ = (int) Math.floor(area.minZ);
-        int maxX = (int) Math.ceil(area.maxX);
-        int maxY = (int) Math.ceil(area.maxY);
-        int maxZ = (int) Math.ceil(area.maxZ);
-
-        for (int x = minX; x <= maxX && broken < maxBlocks; x++) {
-            for (int y = minY; y <= maxY && broken < maxBlocks; y++) {
-                for (int z = minZ; z <= maxZ && broken < maxBlocks; z++) {
-                    BlockPos pos = new BlockPos(x, y, z);
-                    BlockState state = level.getBlockState(pos);
-                    if (state.isAir() || state.getDestroySpeed(level, pos) < 0) continue;
-
-                    double dx = pos.getX() + 0.5 - player.getX();
-                    double dy = pos.getY() + 0.5 - player.getY();
-                    double dz = pos.getZ() + 0.5 - player.getZ();
-                    if ((dx * dx + dy * dy + dz * dz) > radius * radius) continue;
-
-                    level.destroyBlock(pos, currentForm < 2, player);
-                    broken++;
-                }
-            }
-        }
-
-        if (broken > 0 && level.getGameTime() % 4 == 0) {
-            level.playSound(null, player.getX(), player.getY(), player.getZ(),
-                    SoundEvents.GENERIC_EXPLODE, SoundSource.PLAYERS,
-                    0.25f + currentForm * 0.2f, 1.4f);
-            level.sendParticles(ParticleTypes.EXPLOSION,
-                    player.getX(), player.getY() + 0.6, player.getZ(),
-                    currentForm == 2 ? 3 : 1, radius * 0.2, 0.2, radius * 0.2, Math.min(speed, 2.0));
-        }
+        if (destructiveMode && currentForm > 0 && speed > 0.7)
+            com.onepunchcrafts.minecraft.BorosFlightTrail.clearPath(player, player.getDeltaMovement(), currentForm);
     }
 
     private void impactEntities(ServerPlayer player, Vec3 velocity, double inflate) {
         if (velocity.lengthSqr() < 0.04) return;
         ServerLevel level = player.serverLevel();
-        AABB box = player.getBoundingBox().inflate(inflate);
+        AABB box = player.getBoundingBox().expandTowards(velocity).inflate(inflate);
 
-        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box, e -> e != player && e.isAlive())) {
+        for (LivingEntity target : level.getEntitiesOfClass(LivingEntity.class, box, e -> e != player && e.isAlive() && !e.isSpectator() && !player.isAlliedTo(e))) {
+            if (target instanceof ServerPlayer other && !player.canHarmPlayer(other)) continue;
+            if (com.onepunchcrafts.common.nuclear.LoadedRay.clip(level,
+                    new net.minecraft.world.level.ClipContext(player.getEyePosition(), target.getEyePosition(),
+                            net.minecraft.world.level.ClipContext.Block.COLLIDER,
+                            net.minecraft.world.level.ClipContext.Fluid.NONE,player)).getType()
+                    != net.minecraft.world.phys.HitResult.Type.MISS) continue;
             float damage = (float) Math.max(20.0, velocity.length() * BASE_ATTACK_DAMAGE * 0.025 * getPowerModifier());
-            target.hurt(level.damageSources().playerAttack(player), damage);
+            int burn=com.onepunchcrafts.runtime.combat.BorosHeatMath.burnSeconds(velocity.length());
+            int previousFire=target.getRemainingFireTicks();
+            if(burn>0 && !target.fireImmune())target.setSecondsOnFire(burn);
+            boolean hit=target.hurt(level.damageSources().playerAttack(player), damage);
+            // Ignite before lethal damage so vanilla fire-sensitive loot conditions apply.
+            if(!hit && burn>0 && !target.fireImmune())target.setRemainingFireTicks(previousFire);
             Vec3 knockback = velocity.normalize().scale(0.8 + getPowerModifier() * 0.2);
             target.setDeltaMovement(knockback.x, 0.35 + currentForm * 0.2, knockback.z);
             target.hurtMarked = true;

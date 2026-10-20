@@ -159,14 +159,15 @@ public final class BorosBeamVfxRenderer {
         }
     }
 
-    /** Follow the caster's hand while they are visible so the beam tracks them. */
+    /** Follow the authored muzzle while the caster is visible. */
     private static Vec3 resolveMuzzle(Minecraft minecraft, BeamEffect effect) {
         Entity caster = minecraft.level == null ? null : minecraft.level.getEntity(effect.casterId);
         if (caster == null) return effect.start;
         double x = Mth.lerp(minecraft.getPartialTick(), caster.xo, caster.getX());
-        double y = Mth.lerp(minecraft.getPartialTick(), caster.yo, caster.getY()) + caster.getBbHeight() * 0.72;
+        boolean chest=caster instanceof com.onepunchcrafts.common.entity.BorosEntity;
+        double y = Mth.lerp(minecraft.getPartialTick(), caster.yo, caster.getY()) + caster.getBbHeight() * (chest?0.60:0.72);
         double z = Mth.lerp(minecraft.getPartialTick(), caster.zo, caster.getZ());
-        return new Vec3(x, y, z).add(effect.direction.scale(1.1));
+        return new Vec3(x, y, z).add(effect.direction.scale(chest?0.4:1.1));
     }
 
 
