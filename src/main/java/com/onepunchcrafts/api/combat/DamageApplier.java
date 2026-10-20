@@ -10,5 +10,5 @@ public interface DamageApplier {
         public boolean hadEffect() { return healthLost() > 0 || !alive; }
     }
 
-    enum Method { NORMAL, FALLBACK_DAMAGE, DIRECT_HEALTH, CANON_IMMUNE, DENIED }
+    enum Method { NORMAL, FALLBACK_DAMAGE, DIRECT_HEALTH, CANON_IMMUNE, DENIED, ENTITY_REMOVAL }
 }

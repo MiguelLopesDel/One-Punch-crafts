@@ -45,6 +45,8 @@ public class SeriousFartPacket {
                 legacyActive[0] = true;
             }
         });
+        if((active || legacyActive[0]) && player.getVehicle() instanceof com.onepunchcrafts.common.entity.BorosEntity boros)
+            boros.saitamaEscape(player);
         if ((active || legacyActive[0]) && HelpUtility.getSkillData(player).getPowerState()
                 .vfxPreferences().get(SaitamaContent.SERIOUS_FART) == VfxProfile.NEW) {
             Vec3 direction = player.getLookAngle();

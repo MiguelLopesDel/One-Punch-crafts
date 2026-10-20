@@ -2,7 +2,6 @@ package com.onepunchcrafts.minecraft;
 
 import com.onepunchcrafts.content.GarouContent;
 import com.onepunchcrafts.util.HelpUtility;
-import com.onepunchcrafts.runtime.combat.DamagePipeline;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraftforge.event.entity.living.LivingAttackEvent;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
@@ -44,6 +43,6 @@ public final class ForgeInboundDamageAdapter {
     }
 
     private static boolean isSaitama(ServerPlayer player) {
-        return HelpUtility.getSkillData(player).getPowerState().tags().contains(DamagePipeline.SAITAMA_TARGET);
+        return SaitamaHealthGuard.protects(player);
     }
 }

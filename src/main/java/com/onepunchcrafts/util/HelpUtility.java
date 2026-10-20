@@ -186,21 +186,16 @@ public class HelpUtility {
     }
 
     public static boolean extremeSpeedActivated(Player player) {
-        if (getSkillData(player).getPowerState().tags().contains(SaitamaContent.TAG_EXTREME_SPEED)) return true;
-        Optional<OnePunchPlayer> saitamaPack = getSaitamaPack(player);
-        if (saitamaPack.isPresent() && saitamaPack.get().getSkillPack() instanceof SaitamaPack sai) {
-            return sai.isExtremeSpeedActive();
-        }
-        return false;
+        return player.getCapability(ONE_PLAYER_CAPABILITY).resolve().map(data -> {
+            boolean saitama=data.getPowerState().powerSetId().equals(SaitamaContent.POWER_SET)
+                    || data.getSkillPack() instanceof SaitamaPack;
+            return saitama && (data.getPowerState().tags().contains(SaitamaContent.TAG_EXTREME_SPEED)
+                    || data.getSkillPack() instanceof SaitamaPack legacy && legacy.isExtremeSpeedActive());
+        }).orElse(false);
     }
 
     public static boolean canWalk(Player player, FluidState fluid) {
-        if (!extremeSpeedActivated(player))
-            return false;
-        if (fluid.is(FluidTags.WATER)) {
-            return true;
-        }
-        return fluid.is(FluidTags.LAVA);
+        return !fluid.isEmpty() && extremeSpeedActivated(player);
     }
 
     public static void passServerFluxToAllPlayers(LivingEvent ev) {
@@ -226,8 +221,11 @@ public class HelpUtility {
     }
 
     public static boolean isSaitamaServerSide(Entity entity) {
-        return entity instanceof ServerPlayer player && (getSkillData(player).getSkillPack() instanceof SaitamaPack
-                || getSkillData(player).getPowerState().powerSetId().equals(SaitamaContent.POWER_SET));
+        return entity instanceof ServerPlayer player && player.getCapability(ONE_PLAYER_CAPABILITY).resolve()
+                .map(data -> data.getSkillPack() instanceof SaitamaPack
+                        || data.getPowerState().powerSetId().equals(SaitamaContent.POWER_SET)
+                        || data.getPowerState().tags().contains(com.onepunchcrafts.runtime.combat.DamagePipeline.SAITAMA_TARGET))
+                .orElse(false);
     }
 
 	public static boolean hasSaitamaPowerSet(Player player) {

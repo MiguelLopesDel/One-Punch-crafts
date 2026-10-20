@@ -36,6 +36,7 @@ public final class SaitamaMinecraftSystem {
     }
 
     public static void tick(ServerPlayer player) {
+        SaitamaHealthGuard.maintain(player);
         var state = HelpUtility.getSkillData(player).getPowerState();
         if (!state.powerSetId().equals(SaitamaContent.POWER_SET)) return;
 
