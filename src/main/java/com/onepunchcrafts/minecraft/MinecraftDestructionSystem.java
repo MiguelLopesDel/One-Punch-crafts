@@ -47,6 +47,9 @@ public final class MinecraftDestructionSystem {
         Vec3 start = origin.add(direction.scale(3));
         ArrayList<BlockPos> blocks = LivingDamageEventHandler.markBlocksToClear(player.serverLevel(), (int) radius,
                 (int) length, (int) Math.floor(start.x), (int) Math.floor(start.y), (int) Math.floor(start.z), direction);
+        // A punch outside loaded/buildable terrain can have no destruction cells.
+        // Its direct damage and release visuals are resolved by the execution sink.
+        if (blocks.isEmpty()) return;
         int instanceId = SeriousPunchFront.nextInstanceId();
         JOBS.put(instanceId, new Job(player.getUUID(), instanceId, player.serverLevel(), blocks, 0,
                 start, direction, (float) radius, strikeId));
@@ -61,6 +64,10 @@ public final class MinecraftDestructionSystem {
             Job job = entry.getValue();
             ServerPlayer player = event.getServer().getPlayerList().getPlayer(job.owner);
             if (player == null) {
+                iterator.remove();
+                continue;
+            }
+            if (job.index < 0 || job.index >= job.blocks.size()) {
                 iterator.remove();
                 continue;
             }
@@ -91,6 +98,7 @@ public final class MinecraftDestructionSystem {
      * same treatment the legacy sweep gave them.
      */
     private static void sweepFront(Job job, ServerPlayer player) {
+        if (job.index < 0 || job.index >= job.blocks.size()) return;
         AABB area = new AABB(job.blocks.get(job.index)).inflate(job.radius);
         MinecraftExecutionSink sink = new MinecraftExecutionSink(player);
         job.level.getEntitiesOfClass(LivingEntity.class, area,

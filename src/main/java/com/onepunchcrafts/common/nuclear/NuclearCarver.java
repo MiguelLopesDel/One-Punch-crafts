@@ -96,6 +96,15 @@ public final class NuclearCarver {
         JOBS.add(new Job(level, centre, radius));
     }
 
+    /** Starts an impact crater with a faster front, using the same shared work budget. */
+    public static java.util.function.BooleanSupplier startImpact(ServerLevel level, BlockPos centre, int radius) {
+        if (radius <= 0) return () -> true;
+        Job job = new Job(level, centre, radius);
+        job.waveTicks = 10;
+        JOBS.add(job);
+        return () -> job.finished;
+    }
+
     /**
      * The crater floor at a column, or {@link Integer#MIN_VALUE} outside the crater: a bowl as deep as
      * a third of its radius, dug down from the centre's height.
@@ -189,6 +198,8 @@ public final class NuclearCarver {
         final ServerLevel level;
         final int cx, cy, cz, radius;
         final long startTick;
+        int waveTicks = WAVE_TICKS;
+        boolean finished;
         final int minY, maxY;
         final BlockState air = Blocks.AIR.defaultBlockState();
         /** Chunks in the order the wave reaches them, with the distance at which it does. */
@@ -239,7 +250,7 @@ public final class NuclearCarver {
         }
 
         void tick(long deadline) {
-            double wave = waveRadius(radius, (int) (level.getGameTime() - startTick));
+            double wave = waveRadius(radius, (int) ((level.getGameTime() - startTick) * WAVE_TICKS / waveTicks));
             buildAhead(wave + BUILD_AHEAD);
 
             List<LevelChunk> written = new ArrayList<>();
@@ -475,6 +486,7 @@ public final class NuclearCarver {
         }
 
         void finish() {
+            finished = true;
             for (Build build : builds.values()) build.job().cancel(false);
             builds.clear();
             OnePunchCrafts.LOGGER.debug("[onepunchcrafts] nuclear crater of radius {} finished in {} ticks",
