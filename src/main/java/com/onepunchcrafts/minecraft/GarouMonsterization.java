@@ -38,7 +38,7 @@ public final class GarouMonsterization {
     }
     private static final class Combat {
         final Map<UUID, Encounter> encounters = new LinkedHashMap<>();
-        long lastCombat = Long.MIN_VALUE / 2, flurryAt = Long.MIN_VALUE / 2;
+        long lastCombat = Long.MIN_VALUE / 2, flurryAt = Long.MIN_VALUE / 2, guardedJabAt = Long.MIN_VALUE / 2;
         UUID flurryTarget;
         int nextHand, projectedStage = -1;
         boolean wasCosmic;
@@ -125,6 +125,15 @@ public final class GarouMonsterization {
         sync(player);
     }
 
+    /** Unlock up to a physical stage without reducing earned progress or granting cosmic power. */
+    public static void unlock(ServerPlayer player, int requestedStage) {
+        if (requestedStage < 1 || requestedStage > 4) throw new IllegalArgumentException("Invalid monster stage");
+        if (!garou(player)) return;
+        data(player).putInt("progress", Math.max(progress(player), GarouMonsterizationRules.threshold(requestedStage)));
+        COMBAT.computeIfAbsent(player, ignored -> new Combat()).projectedStage = -1;
+        tick(player);
+    }
+
     /** The wheel entry is a progress readout; creative mode can inspect each physical stage. */
     public static void activate(ServerPlayer player) {
         if (!garou(player)) return;
@@ -163,7 +172,9 @@ public final class GarouMonsterization {
             var entity = player.serverLevel().getEntity(combat.flurryTarget);
             if (entity instanceof LivingEntity target && opponent(player, target)
                     && player.distanceToSqr(target) <= 12.25 && GarouCombatSystem.loadedArea(player.serverLevel(),
-                    player.blockPosition(), target.blockPosition()) && player.hasLineOfSight(target)) {
+                    player.blockPosition(), target.blockPosition()) && player.hasLineOfSight(target)
+                    && target.getBoundingBox().getCenter().subtract(player.getEyePosition()).normalize()
+                        .dot(player.getLookAngle()) >= 0.25) {
                 new MinecraftExecutionSink(player).strike(GarouContent.MONSTER_ARM_STRIKE, target.getStringUUID());
             }
             if (++combat.nextHand >= 2) combat.flurryTarget = null;
@@ -171,12 +182,26 @@ public final class GarouMonsterization {
         if (now % 80 == 0) sync(player);
     }
 
+    /** The lower left hand performs the primary jab while the upper pair keeps its guard. */
+    public static void guardedJab(ServerPlayer player, long contactAt) {
+        Combat combat = COMBAT.computeIfAbsent(player, ignored -> new Combat());
+        combat.guardedJabAt = contactAt;
+        sync(player);
+    }
+
+    public static void cancelGuardedJab(ServerPlayer player) {
+        Combat combat = COMBAT.get(player);
+        if (combat == null) return;
+        combat.guardedJabAt = Long.MIN_VALUE / 2;
+        sync(player);
+    }
+
     /** Two additional hands follow a basic punch; one sequence replaces rather than stacks another. */
     public static void followUp(ServerPlayer player, LivingEntity target) {
         if (!garou(player) || cosmic(player) || stage(player) < 4 || !opponent(player, target)) return;
         Combat combat = COMBAT.computeIfAbsent(player, ignored -> new Combat());
         if (combat.flurryTarget != null) return;
-        combat.flurryAt = player.serverLevel().getGameTime();
+        combat.flurryAt = player.serverLevel().getGameTime() + 1;
         combat.flurryTarget = target.getUUID();
         combat.nextHand = 0;
         sync(player);
@@ -201,7 +226,12 @@ public final class GarouMonsterization {
         Combat combat = COMBAT.get(player);
         return new GarouMonsterizationPacket(player.getId(), player.getUUID(),
                 garou(player) && !cosmic(player) ? stage(player) : 0, progress(player),
-                combat == null ? Long.MIN_VALUE / 2 : combat.flurryAt);
+                combat == null ? Long.MIN_VALUE / 2 : combat.flurryAt,
+                combat == null ? Long.MIN_VALUE / 2 : combat.guardedJabAt,
+                GarouCombatSystem.guarding(player));
+    }
+    public static void refreshCombatPose(ServerPlayer player) {
+        if (garou(player) && !cosmic(player) && stage(player) == 4) sync(player);
     }
     private static void sync(ServerPlayer player) { sync(player, false); }
     private static void sync(ServerPlayer player, boolean includeState) {

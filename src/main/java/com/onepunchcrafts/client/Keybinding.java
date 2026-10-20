@@ -63,6 +63,8 @@ public class Keybinding {
             KeyConflictContext.IN_GAME, InputConstants.getKey(InputConstants.KEY_G, -1), CATEGORY);
     public final KeyMapping GAROU_PURSUIT = new KeyMapping(defaultKeyCode + "garou_pursuit",
             KeyConflictContext.IN_GAME, InputConstants.getKey(InputConstants.KEY_X, -1), CATEGORY);
+    public final KeyMapping GAROU_HEAVY_ATTACK = new KeyMapping(defaultKeyCode + "garou_heavy_attack",
+            KeyConflictContext.IN_GAME, InputConstants.getKey(InputConstants.KEY_B, -1), CATEGORY);
     public final KeyMapping GAROU_GUARD = new KeyMapping(defaultKeyCode + "garou_guard",
             KeyConflictContext.IN_GAME, InputConstants.getKey(InputConstants.KEY_C, -1), CATEGORY);
 

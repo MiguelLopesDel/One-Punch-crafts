@@ -20,8 +20,13 @@ public final class MonsterGarouMesh {
     public static final float EXTRA_ELBOW_Y = 5.5f;
     /** Lower rib attachment; elbows fan outward and forearms stay in front of the wings. */
     public static ExtraPose extraPose(int hand, float age) {
+        return extraPose(hand, age, Float.MAX_VALUE);
+    }
+    /** A guarded primary jab and the subsequent two hits retain independent contact beats. */
+    public static ExtraPose extraPose(int hand, float age, float guardedAge) {
         float sign = hand == 0 ? 1 : -1;
-        float extension = MonsterGarouGeometry.punch(age, hand);
+        float extension = Math.max(MonsterGarouGeometry.punch(age, hand),
+                hand == 0 ? Math.max(0, 1 - Math.abs(guardedAge) / 1.25f) : 0);
         return new ExtraPose(sign * 4.8f, 8, 2.2f, -sign * (55 - extension * 18),
                 -12 - extension * 78, -70 * (1 - extension));
     }
@@ -31,6 +36,20 @@ public final class MonsterGarouMesh {
         float sign = hand == 0 ? 1 : -1;
         return stage >= 4 ? new PrimaryPose(-sign * 48, -20, -50)
                 : new PrimaryPose(-sign * 8, -8, 0);
+    }
+    /** Normal clicks open the guarding elbow into a straight punch, then recover smoothly. */
+    public static PrimaryPose attackPose(int stage, int hand, float swing, boolean attacking, boolean guarding) {
+        PrimaryPose rest = guarding ? guardPose(hand) : primaryPose(stage, hand);
+        float phase = Math.max(0, Math.min(1, swing));
+        float extension = attacking ? (float) Math.sin(Math.PI * phase) : 0;
+        float sign = hand == 0 ? 1 : -1;
+        return new PrimaryPose(rest.roll() * (1 - extension) - sign * 8 * extension,
+                rest.pitch() + (-95 - rest.pitch()) * extension,
+                rest.elbow() * (1 - extension));
+    }
+    /** Upper fists cover the jaw and temples while the lower pair works below the chest. */
+    public static PrimaryPose guardPose(int hand) {
+        return new PrimaryPose(hand == 0 ? -20 : 20, -45, -115);
     }
     private final List<Part> parts = new ArrayList<>();
     private List<Vertex> current;

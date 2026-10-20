@@ -10,7 +10,7 @@ public final class GarouMonsterizationRules {
      * and the last stands close to Boros (more durable, less raw power), as fans read the manga.
      */
     private static final double[] HEALTH = {2_000_000, 8_000_000, 25_000_000, 60_000_000, 120_000_000};
-    private static final double[] SPEED = {0.145, 0.165, 0.19, 0.21, 0.22};
+    private static final double[] SPEED = {0.22, 0.28, 0.34, 0.40, 0.46};
     private static final double[] ATTACKSPEED = {12, 14, 16, 18, 20};
     private static final double[] STABILITY = {0.1, 0.3, 0.55, 0.65, 0.75};
     /** Multiplies every Garou blow but the Serious ones. */

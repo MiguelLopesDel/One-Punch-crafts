@@ -54,6 +54,12 @@ public final class GarouFlightCollision {
                 player.level().getEntityCollisions(player,box.expandTowards(candidate)));
     }
 
+    /** Check a predicted passage without reading shapes from missing chunks. */
+    public static boolean loadedPath(Player player, Vec3 motion) {
+        AABB swept = player.getBoundingBox().expandTowards(motion).inflate(.001);
+        return player.level().getWorldBorder().isWithinBounds(swept) && loaded(player, swept);
+    }
+
     private static boolean loaded(Player player,AABB box) {
         int firstX=BlockPos.containing(box.minX-1,0,0).getX()>>4;
         int lastX=BlockPos.containing(box.maxX+1,0,0).getX()>>4;

@@ -14,7 +14,8 @@ public record Technique(
         ActiveAction activeAction,
         Presentation presentation,
         Set<Id> requiredTags,
-        Set<Id> forbiddenTags
+        Set<Id> forbiddenTags,
+        boolean enabled
 ) {
     public Technique {
         Objects.requireNonNull(id);
@@ -29,8 +30,17 @@ public record Technique(
         this(id, primaryAbility, activeAction, presentation, requiredTags, Set.of());
     }
 
+    public Technique(Id id, Optional<Id> primaryAbility, ActiveAction activeAction, Presentation presentation,
+                     Set<Id> requiredTags, Set<Id> forbiddenTags) {
+        this(id, primaryAbility, activeAction, presentation, requiredTags, forbiddenTags, true);
+    }
+
+    public Technique withEnabled(boolean value) {
+        return new Technique(id, primaryAbility, activeAction, presentation, requiredTags, forbiddenTags, value);
+    }
+
     public boolean availableWith(java.util.function.Predicate<Id> hasTag) {
-        return requiredTags.stream().allMatch(hasTag) && forbiddenTags.stream().noneMatch(hasTag);
+        return enabled && requiredTags.stream().allMatch(hasTag) && forbiddenTags.stream().noneMatch(hasTag);
     }
 
     public Technique(Id id, Optional<Id> primaryAbility, ActiveAction activeAction, Presentation presentation) {

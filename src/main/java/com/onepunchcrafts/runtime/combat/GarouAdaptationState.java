@@ -17,7 +17,7 @@ public final class GarouAdaptationState {
 
     /** Multi-hit bursts count at most once every eight ticks, not as instant mastery. */
     public boolean observe(UUID attacker, String move, long now) {
-        readings.values().removeIf(reading -> now - reading.last > 200);
+        readings.values().removeIf(reading -> now - reading.last > 600);
         Pattern key = new Pattern(attacker, move);
         Reading reading = readings.get(key);
         if (reading == null) {
@@ -33,13 +33,23 @@ public final class GarouAdaptationState {
         return reading.repetitions >= 3;
     }
 
+    /** Query without counting another observation or reviving expired knowledge. */
+    public int progress(UUID attacker, String move, long now) {
+        Reading reading = readings.get(new Pattern(attacker, move));
+        return reading == null || now - reading.last > 600 ? 0 : reading.repetitions;
+    }
+
+    public boolean counterReady(UUID target, long now) {
+        return target != null && target.equals(counterTarget) && now <= counterUntil;
+    }
+
     public void openCounter(UUID attacker, long now) {
         counterTarget = attacker;
         counterUntil = now + 12;
     }
 
     public boolean consumeCounter(UUID target, long now) {
-        if (!target.equals(counterTarget) || now > counterUntil) return false;
+        if (!counterReady(target, now)) return false;
         counterTarget = null;
         return true;
     }

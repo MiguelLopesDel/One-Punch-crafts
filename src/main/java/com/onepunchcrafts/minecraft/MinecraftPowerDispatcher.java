@@ -9,7 +9,6 @@ import com.onepunchcrafts.content.GarouContent;
 import com.onepunchcrafts.network.NetworkRegister;
 import com.onepunchcrafts.network.packet.GarouCombatInputPacket;
 import com.onepunchcrafts.network.packet.PowerStateSnapshotPacket;
-import com.onepunchcrafts.runtime.combat.MartialString;
 import com.onepunchcrafts.runtime.state.PowerState;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -27,8 +26,6 @@ import java.util.WeakHashMap;
 public final class MinecraftPowerDispatcher {
     private MinecraftPowerDispatcher() {}
 
-    /** Each player's place in Garou's basic jab, jab, cross string; a new player object starts afresh. */
-    private static final Map<ServerPlayer, MartialString> MARTIAL_STRINGS = new WeakHashMap<>();
     /** Each Garou's fatigue from repeating a technique; a respawned player starts rested. */
     private static final Map<ServerPlayer, com.onepunchcrafts.runtime.combat.TechniqueFatigue> FATIGUE = new WeakHashMap<>();
     /** The techniques each Garou has just thrown, for finishers that crown a combo. */
@@ -40,7 +37,7 @@ public final class MinecraftPowerDispatcher {
         return chain == null ? 0 : chain.variety(finisher, player.serverLevel().getGameTime());
     }
 
-    private static void chain(ServerPlayer player, Id technique) {
+    static void chain(ServerPlayer player, Id technique) {
         if (technique == null || !HelpUtility.getSkillData(player).getPowerState().powerSetId().equals(GarouContent.POWER_SET)) return;
         COMBOS.computeIfAbsent(player, ignored -> new com.onepunchcrafts.runtime.combat.ComboChain())
                 .record(technique, player.serverLevel().getGameTime());
@@ -81,15 +78,9 @@ public final class MinecraftPowerDispatcher {
     public static boolean primaryAttack(ServerPlayer player, Entity target) {
         if (!(target instanceof LivingEntity living)) return false;
         PowerState state = HelpUtility.getSkillData(player).getPowerState();
-        boolean boxing = GarouContent.FLOWING_WATER.equals(state.abilities().selectedTechnique());
-        int hit = boxing ? MARTIAL_STRINGS.computeIfAbsent(player, ignored -> new MartialString())
-                .punch(player.serverLevel().getGameTime()) : 0;
-        int held = GarouCombatSystem.heldFlags(player);
-        MartialString.Finisher finisher = MartialString.Finisher.held(
-                (held & GarouCombatInputPacket.BACK) != 0, (held & GarouCombatInputPacket.JUMP) != 0);
-        AbilityContext context = context(player, state, Optional.of(living), List.of(), Map.of(
-                GarouContent.PARAM_MARTIAL_HIT, (double) hit,
-                GarouContent.PARAM_MARTIAL_FINISHER, (double) finisher.ordinal()));
+        if (GarouContent.FLOWING_WATER.equals(state.abilities().selectedTechnique()))
+            return GarouCombatSystem.basicAttack(player, living, GarouCombatSystem.heldFlags(player));
+        AbilityContext context = context(player, state, Optional.of(living), List.of());
         // a cosmic technique's punch (Nuclear Fission's) tires like its activation; the basic string does not
         Id selected = state.abilities().selectedTechnique();
         boolean tiring = selected != null && GarouContent.COSMIC_TECHNIQUES.contains(selected);
@@ -98,15 +89,6 @@ public final class MinecraftPowerDispatcher {
         if (handled && tiring) tire(player, selected);
         if (handled) chain(player, selected);
         if (handled) GarouCombatSystem.afterAttack(player);
-        if (handled && boxing) {
-            if (!MartialString.isFinisher(hit)) GarouAnimation.play(player, state.tags().contains(GarouContent.TAG_MODE_SAITAMA)
-                    ? "garou_mode_saitama_punch" : "garou_jab", 7);
-            else switch (finisher) {
-                case CROSS -> GarouAnimation.play(player, "garou_cross", 9);
-                case SIDE_KICK -> GarouAnimation.play(player, "garou_side_kick", 8);
-                case UPPERCUT -> GarouAnimation.play(player, "garou_uppercut", 9);
-            }
-        }
         return handled;
     }
 
@@ -120,7 +102,7 @@ public final class MinecraftPowerDispatcher {
         }
         Optional<LivingEntity> primary = Optional.empty();
         List<String> captured = List.of();
-        if (techniqueId.equals(SaitamaContent.QUICK_BACKSTAB)) primary = rayTarget(player, 300);
+        if (techniqueId.equals(SaitamaContent.QUICK_BACKSTAB)) primary = QuickBackstabTargeting.select(player,300);
         if (techniqueId.equals(SaitamaContent.NORMAL_PUNCHES_IN_AREA)) {
             AABB area = player.getBoundingBox().inflate(50, 53, 50);
             captured = player.serverLevel().getEntitiesOfClass(LivingEntity.class, area,

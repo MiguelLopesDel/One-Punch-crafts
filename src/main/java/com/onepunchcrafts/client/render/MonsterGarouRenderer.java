@@ -30,7 +30,7 @@ import java.util.UUID;
 /** Lit, depth-tested physical shell, articulated wings and extra hands attached to the posed body. */
 @Mod.EventBusSubscriber(modid = "onepunchcrafts", value = Dist.CLIENT)
 public final class MonsterGarouRenderer {
-    private record State(int stage, int progress, long flurryAt, long received) {}
+    private record State(int stage, int progress, long flurryAt, long guardedJabAt, boolean guarding, long received) {}
     private static final Map<UUID, State> STATES = new HashMap<>();
     private static Object level;
     private static final java.util.Set<PlayerRenderer> ATTACHED = java.util.Collections.newSetFromMap(new java.util.WeakHashMap<>());
@@ -53,7 +53,7 @@ public final class MonsterGarouRenderer {
         if (mc.level == null || packet.stage() < 0 || packet.stage() > 4) return;
         if (STATES.size() >= 256 && !STATES.containsKey(packet.uuid())) return;
         STATES.put(packet.uuid(), new State(packet.stage(), Math.max(0, Math.min(300, packet.progress())),
-                packet.flurryAt(), mc.level.getGameTime()));
+                packet.flurryAt(), packet.guardedJabAt(), packet.guarding(), mc.level.getGameTime()));
     }
     public static Component statusText(AbstractClientPlayer player) {
         State state = STATES.get(player.getUUID());
@@ -108,15 +108,30 @@ public final class MonsterGarouRenderer {
                     case RIGHT_LEG -> getParentModel().rightLeg;
                     default -> getParentModel().body;
                 };
-                parent.translateAndRotate(stack);
+                boolean splitGuard = stage == 4 && state != null && state.guarding
+                        && (bone == MonsterGarouGeometry.Bone.LEFT_ARM || bone == MonsterGarouGeometry.Bone.RIGHT_ARM);
+                boolean splitArm = splitGuard || !cosmic
+                        && (bone == MonsterGarouGeometry.Bone.LEFT_ARM || bone == MonsterGarouGeometry.Bone.RIGHT_ARM)
+                        && player.getAttackAnim(partial) > 0
+                        && attackingArm(player) == (bone == MonsterGarouGeometry.Bone.LEFT_ARM
+                                ? net.minecraft.world.entity.HumanoidArm.LEFT : net.minecraft.world.entity.HumanoidArm.RIGHT);
+                if (splitArm) {
+                    getParentModel().body.translateAndRotate(stack);
+                    stack.translate((bone == MonsterGarouGeometry.Bone.LEFT_ARM ? 5 : -5) / 16f, 2 / 16f, 0);
+                } else parent.translateAndRotate(stack);
                 if (bone == MonsterGarouGeometry.Bone.LEFT_LEG || bone == MonsterGarouGeometry.Bone.RIGHT_LEG) {
                     stack.mulPose(Axis.ZP.rotationDegrees(bone == MonsterGarouGeometry.Bone.LEFT_LEG ? -7 : 7));
                     stack.mulPose(Axis.XP.rotationDegrees(-5));
                 }
                 if (bone == MonsterGarouGeometry.Bone.LEFT_ARM || bone == MonsterGarouGeometry.Bone.RIGHT_ARM) {
-                    var pose = MonsterGarouMesh.primaryPose(stage, bone == MonsterGarouGeometry.Bone.LEFT_ARM ? 0 : 1);
+                    int hand = bone == MonsterGarouGeometry.Bone.LEFT_ARM ? 0 : 1;
+                    var pose = cosmic ? MonsterGarouMesh.primaryPose(stage, hand)
+                            : MonsterGarouMesh.attackPose(stage, hand, player.getAttackAnim(partial),
+                                    attackingArm(player) == (hand == 0 ? net.minecraft.world.entity.HumanoidArm.LEFT : net.minecraft.world.entity.HumanoidArm.RIGHT), splitGuard);
                     stack.mulPose(Axis.ZP.rotationDegrees(pose.roll()));
-                    stack.mulPose(Axis.XP.rotationDegrees(pose.pitch()));
+                    // A clicking shoulder is authored from the body; never add two attack rotations.
+                    stack.mulPose(Axis.XP.rotationDegrees(splitArm ? pose.pitch()
+                            : MonsterGarouMesh.primaryPose(stage, hand).pitch()));
                     if (piece.forearm()) {
                         stack.translate(0, MonsterGarouMesh.EXTRA_ELBOW_Y / 16f, 0);
                         stack.mulPose(Axis.XP.rotationDegrees(pose.elbow()));
@@ -132,7 +147,7 @@ public final class MonsterGarouRenderer {
                 }
                 if (bone == MonsterGarouGeometry.Bone.EXTRA_LEFT || bone == MonsterGarouGeometry.Bone.EXTRA_RIGHT) {
                     boolean left = bone == MonsterGarouGeometry.Bone.EXTRA_LEFT;
-                    var pose = MonsterGarouMesh.extraPose(left ? 0 : 1, time - state.flurryAt);
+                    var pose = MonsterGarouMesh.extraPose(left ? 0 : 1, time - state.flurryAt, time - state.guardedJabAt);
                     stack.translate(pose.x()/16f, pose.y()/16f, pose.z()/16f);
                     stack.mulPose(Axis.ZP.rotationDegrees(pose.roll()));
                     stack.mulPose(Axis.XP.rotationDegrees(pose.pitch()));
@@ -193,6 +208,10 @@ public final class MonsterGarouRenderer {
         ModelPart[] parts=skinParts(model);
         for(int i=0;i<parts.length;i++)parts[i].visible=previous[i];
     }
+    private static net.minecraft.world.entity.HumanoidArm attackingArm(AbstractClientPlayer player) {
+        return player.swingingArm == net.minecraft.world.InteractionHand.OFF_HAND
+                ? player.getMainArm().getOpposite() : player.getMainArm();
+    }
     /** Vanilla arm fallback; the animated first-person body uses the layer above. */
     @SubscribeEvent public static void arm(RenderArmEvent event) {
         State state = STATES.get(event.getPlayer().getUUID());
@@ -206,9 +225,30 @@ public final class MonsterGarouRenderer {
         if (!(renderer instanceof PlayerRenderer playerRenderer)) return;
         var bone = left ? MonsterGarouGeometry.Bone.LEFT_ARM : MonsterGarouGeometry.Bone.RIGHT_ARM;
         event.getPoseStack().pushPose();
-        (left ? playerRenderer.getModel().leftArm : playerRenderer.getModel().rightArm).translateAndRotate(event.getPoseStack());
-        for (MonsterGarouMesh.Part piece : cosmic ? COSMIC_MODEL : MODELS.get(stage)) if (piece.bone() == bone)
+        boolean splitGuard = stage == 4 && state != null && state.guarding;
+        boolean splitArm = splitGuard || !cosmic
+                && event.getPlayer().getAttackAnim(Minecraft.getInstance().getFrameTime()) > 0
+                && attackingArm(event.getPlayer()) == event.getArm();
+        if (splitArm) event.getPoseStack().translate((left ? 5 : -5) / 16f, 2 / 16f, 0);
+        else (left ? playerRenderer.getModel().leftArm : playerRenderer.getModel().rightArm)
+                .translateAndRotate(event.getPoseStack());
+        for (MonsterGarouMesh.Part piece : cosmic ? COSMIC_MODEL : MODELS.get(stage)) if (piece.bone() == bone) {
+            event.getPoseStack().pushPose();
+            if (!cosmic) {
+                var pose = MonsterGarouMesh.attackPose(stage, left ? 0 : 1,
+                        event.getPlayer().getAttackAnim(Minecraft.getInstance().getFrameTime()),
+                        attackingArm(event.getPlayer()) == event.getArm(), splitGuard);
+                event.getPoseStack().mulPose(Axis.ZP.rotationDegrees(pose.roll()));
+                event.getPoseStack().mulPose(Axis.XP.rotationDegrees(pose.pitch()));
+                if (piece.forearm()) {
+                    event.getPoseStack().translate(0, MonsterGarouMesh.EXTRA_ELBOW_Y / 16f, 0);
+                    event.getPoseStack().mulPose(Axis.XP.rotationDegrees(pose.elbow()));
+                    event.getPoseStack().translate(0, -MonsterGarouMesh.EXTRA_ELBOW_Y / 16f, 0);
+                }
+            }
             draw(piece, event.getPoseStack(), event.getMultiBufferSource(), event.getPackedLight(), cosmic);
+            event.getPoseStack().popPose();
+        }
         finish(event.getMultiBufferSource(), cosmic);
         event.getPoseStack().popPose();
     }

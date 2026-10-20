@@ -19,7 +19,7 @@ public final class MinecraftAttributeScale {
     private MinecraftAttributeScale() {}
 
     public static void applyRequiredBounds() {
-        // Boros carries hundreds of millions of health, Cosmic Garou a billion.
+        // Character health scales require attribute bounds above the vanilla ceiling.
         ensureMaximum(Attributes.MAX_HEALTH, Math.max(BorosMitigationInterceptor.MAX_HEALTH,
                 com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.COSMIC_HEALTH), "minecraft:generic.max_health");
         // Boros' attribute-based melee damage (100k base * up to 8x form scale).

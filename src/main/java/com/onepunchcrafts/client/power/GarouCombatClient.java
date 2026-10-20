@@ -26,6 +26,8 @@ import static com.onepunchcrafts.network.packet.GarouCombatInputPacket.*;
 public final class GarouCombatClient {
     private static int sequence, lastFlags = -1;
     private static long predictedDashUntil, statusTick;
+    private static int airJumpsUsed;
+    private static boolean jumpWasDown, requestAirJump, dashWasDown;
     private static boolean active, airDashUsed, predictedGravity, previousNoGravity;
     private static Vec3 predictedDashVelocity = Vec3.ZERO;
     private static GarouMovementMath.FlightForm previousForm = GarouMovementMath.FlightForm.NONE;
@@ -43,6 +45,11 @@ public final class GarouCombatClient {
             predictedDashUntil = 0;
             restoreGravity();
         }
+    }
+
+    private static boolean combatLift(long now) {
+        return status.combatLiftTicks() > 0 && now >= statusTick
+                && now - statusTick < Math.min(16, status.combatLiftTicks());
     }
 
     private static boolean restrained(long now) {
@@ -70,7 +77,7 @@ public final class GarouCombatClient {
 
     public static boolean controlsTravel(LocalPlayer player) {
         return player==owner && predictedGravity && garou(player)
-                && form(player)!=GarouMovementMath.FlightForm.NONE
+                && (form(player)!=GarouMovementMath.FlightForm.NONE || combatLift(player.level().getGameTime()))
                 && !HelpUtility.getSkillData(player).getPowerState().tags().contains(GarouContent.TAG_ASCENDING)
                 && GarouFlightCollision.environmentAllows(player) && !restrained(player.level().getGameTime());
     }
@@ -80,7 +87,14 @@ public final class GarouCombatClient {
         Minecraft mc=Minecraft.getInstance();
         if (event.getEntity()!=mc.player || !garou(mc.player)) return;
         var player=mc.player;
-        boolean aerial=form(player)!=GarouMovementMath.FlightForm.NONE;
+        boolean jump=mc.options.keyJump.isDown();
+        if(mc.screen==null && jump && !jumpWasDown && !player.onGround()
+                && GarouFlightCollision.environmentAllows(player))requestAirJump=true;
+        jumpWasDown=jump;
+        boolean aerial=form(player)!=GarouMovementMath.FlightForm.NONE || combatLift(player.level().getGameTime());
+        // Air jumps own Space here; do not let vanilla's double tap enable creative flight.
+        if(!aerial && !player.onGround() && !player.getAbilities().flying
+                && GarouFlightCollision.environmentAllows(player))event.getInput().jumping=false;
         boolean allowed=aerial && !HelpUtility.getSkillData(player).getPowerState().tags().contains(GarouContent.TAG_ASCENDING)
                 && GarouFlightCollision.environmentAllows(player) && !restrained(player.level().getGameTime());
         boolean flight=allowed && (!player.onGround() || mc.options.keyJump.isDown()
@@ -113,10 +127,17 @@ public final class GarouCombatClient {
             previousForm = GarouMovementMath.FlightForm.NONE;
             statusTick = 0;
             airDashUsed = false;
+            airJumpsUsed=0; jumpWasDown=false; requestAirJump=false;
         }
-        boolean dash = Keybinding.INSTANCE.GAROU_DASH.consumeClick();
+        boolean queuedDash=false;
+        while(Keybinding.INSTANCE.GAROU_DASH.consumeClick())queuedDash=true;
+        boolean dashDown=Keybinding.INSTANCE.GAROU_DASH.isDown();
+        // GLFW repeat events are discarded, including repeats left over after release.
+        boolean dash=!dashWasDown && (dashDown || queuedDash);
+        dashWasDown=dashDown;
         boolean target = Keybinding.INSTANCE.GAROU_TARGET.consumeClick();
         boolean pursue = Keybinding.INSTANCE.GAROU_PURSUIT.consumeClick();
+        boolean heavy=Keybinding.INSTANCE.GAROU_HEAVY_ATTACK.consumeClick();
         if (!garou(player)) { restoreGravity(); active = false; lastFlags = -1; return; }
         var state = HelpUtility.getSkillData(player).getPowerState();
         if (mc.isPaused()) return;
@@ -132,35 +153,52 @@ public final class GarouCombatClient {
             if (mc.options.keyShift.isDown()) flags |= DESCEND;
             if (Keybinding.INSTANCE.GAROU_GUARD.isDown()) flags |= GUARD;
             if (mc.options.keySprint.isDown()) flags |= BOOST;
-            if (dash) flags |= DASH;
+            if (dashDown || dash) flags |= DASH_HELD;
             if (target) flags |= TARGET;
             if (pursue) flags |= PURSUE;
+            if (heavy) flags |= HEAVY_ATTACK;
         }
         long now = player.level().getGameTime();
         if (player.onGround()) airDashUsed = false;
         boolean cosmic = state.tags().contains(GarouContent.TAG_COSMIC);
         var form = form(player);
         boolean aerial = form != GarouMovementMath.FlightForm.NONE;
+        if(player.onGround() || !GarouFlightCollision.environmentAllows(player))airJumpsUsed=0;
+        if(requestAirJump && controllable && !aerial && !combatLift(now) && !player.onGround()
+                && airJumpsUsed<com.onepunchcrafts.minecraft.GarouPhysicality.airJumpLimit(player)) {
+            flags|=AIR_JUMP;
+            airJumpsUsed++;
+            predictedDashUntil=0;
+            com.onepunchcrafts.minecraft.GarouPhysicality.airJump(player);
+        }
+        requestAirJump=false;
         if (previousForm != form || !controllable) predictedDashUntil=0;
         previousForm=form;
-        if ((flags & DASH) != 0 && now >= predictedDashUntil && (aerial || player.onGround() || !airDashUsed)) {
+        if (controllable && dash && now >= predictedDashUntil && (aerial || player.onGround() || !airDashUsed)) {
             float forward = ((flags & FORWARD) != 0 ? 1 : 0) - ((flags & BACK) != 0 ? 1 : 0);
             float strafe = ((flags & RIGHT) != 0 ? 1 : 0) - ((flags & LEFT) != 0 ? 1 : 0);
             float vertical = aerial ? ((flags & JUMP) != 0 ? 1 : 0) - ((flags & DESCEND) != 0 ? 1 : 0) : 0;
-            var motion = GarouMovementMath.dash(player.getYRot(), player.getXRot(), forward, strafe, vertical, aerial);
-            double speedScale = aerial && !cosmic ? GarouMovementMath.BASE_DASH_SPEED / GarouMovementMath.COSMIC_DASH_SPEED : 1;
-            predictedDashVelocity = new Vec3(motion.x() * speedScale, aerial ? motion.y() * speedScale : Math.min(player.getDeltaMovement().y, 0), motion.z() * speedScale);
+            flags|=DASH;
+            var motion = GarouMovementMath.aimedDash(player.getYRot(), player.getXRot(), cosmic);
+            predictedDashVelocity = new Vec3(motion.x(), motion.y(), motion.z());
             player.setDeltaMovement(GarouFlightCollision.clip(player, predictedDashVelocity,false));
             predictedDashUntil = now + 6;
             if (!player.onGround()) airDashUsed = true;
         }
-        boolean flying=aerial && GarouFlightCollision.environmentAllows(player)
+        boolean lift = combatLift(now) && (flags & (DESCEND | SUSPEND)) == 0;
+        boolean flying=(aerial || lift) && GarouFlightCollision.environmentAllows(player)
                 && !state.tags().contains(GarouContent.TAG_ASCENDING) && !restrained(now)
                 && (!player.onGround() || (flags & JUMP)!=0 || now<predictedDashUntil
                     || (status.traversing() && now-statusTick<8));
         predictGravity(player,flying);
         if (now<predictedDashUntil) {
-            player.setDeltaMovement(GarouFlightCollision.clip(player,predictedDashVelocity,false));
+            Vec3 safe=GarouFlightCollision.clip(player,predictedDashVelocity,false);
+            if(safe.subtract(predictedDashVelocity).lengthSqr()>0.0001)predictedDashUntil=0;
+            player.setDeltaMovement(safe);
+        } else if (lift && !(status.traversing() && now-statusTick<8)) {
+            Vec3 current = player.getDeltaMovement();
+            player.setDeltaMovement(GarouFlightCollision.clip(player,
+                    new Vec3(current.x, Math.max(0, current.y * 0.55), current.z), false));
         } else if (flying && !(status.traversing() && now-statusTick<8) && (flags & PURSUE)==0) {
             Vec3 current=player.getDeltaMovement();
             var flight=GarouMovementMath.flight(form,player.getYRot(),player.getXRot(),
@@ -174,6 +212,13 @@ public final class GarouCombatClient {
             lastFlags = flags;
         }
         active = true;
+    }
+
+    /** An authoritative position correction ends the old burst instead of replaying it. */
+    public static void positionCorrected() {
+        if(owner!=null && predictedDashUntil>0 && garou(owner))owner.setDeltaMovement(Vec3.ZERO);
+        predictedDashUntil=0;
+        predictedDashVelocity=Vec3.ZERO;
     }
 
     private static float axis(int flags, int positive, int negative) {
@@ -205,7 +250,7 @@ public final class GarouCombatClient {
                 Component.translatable(elapsed < status.parryTicks()
                         ? "hud.onepunchcrafts.garou.combat.parry" : "hud.onepunchcrafts.garou.combat.guard"),
                 x, y - 24, 0xFF9FEAC3);
-        else if (status.flying()) graphics.drawCenteredString(mc.font,
+        else if (status.flying() && form(mc.player) != GarouMovementMath.FlightForm.NONE) graphics.drawCenteredString(mc.font,
                 Component.translatable(form(mc.player)==GarouMovementMath.FlightForm.COSMIC
                         ? "hud.onepunchcrafts.garou.combat.flight.cosmic" : "hud.onepunchcrafts.garou.combat.flight.winged",
                         mc.options.keySprint.getTranslatedKeyMessage(),keys.GAROU_GUARD.getTranslatedKeyMessage(),

@@ -99,7 +99,14 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
                     target.getX(), target.getY(), target.getZ(), 10, 0, 0, 0, 0);
         }
         if (result.hadEffect() && isGarouStrike(strikeId)) {
+            if(GarouPhysicality.physicalStrike(strikeId))
+                GarouPhysicality.impact(actor,target.getBoundingBox().getCenter(),strikeId.equals(GarouContent.HEAVY_STRIKE));
             GarouMonsterization.response(actor, target);
+            if (strikeId.equals(GarouContent.JAB_STRIKE) || strikeId.equals(GarouContent.CROSS_STRIKE)
+                    || strikeId.equals(GarouContent.SIDE_KICK_STRIKE) || strikeId.equals(GarouContent.UPPERCUT_STRIKE)) {
+                MinecraftPowerDispatcher.chain(actor, GarouContent.FLOWING_WATER);
+                GarouCombatSystem.counterContact(actor);
+            }
             if (strikeId.equals(GarouContent.JAB_STRIKE) || strikeId.equals(GarouContent.CROSS_STRIKE))
                 GarouMonsterization.followUp(actor, target);
         }
@@ -112,9 +119,13 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
                 boolean physicalImpact = godSlayer
                         ? target.isAlive() && !HelpUtility.isSaitamaServerSide(target)
                         : result.hadEffect();
-                if (physicalImpact) garouPhysicalImpact(target, strikeId);
+                if (physicalImpact) {
+                    garouPhysicalImpact(target, strikeId);
+                    GarouCombatSystem.landed(actor, target, strikeId);
+                }
                 // the singularity's own blows come from the well, not from Garou's hand
-                if (!strikeId.equals(GarouContent.GRAVITY_CRUSH_STRIKE) && !strikeId.equals(GarouContent.GRAVITY_COLLAPSE_STRIKE))
+                if ((physicalImpact || !GarouPhysicality.physicalStrike(strikeId))
+                        && !strikeId.equals(GarouContent.GRAVITY_CRUSH_STRIKE) && !strikeId.equals(GarouContent.GRAVITY_COLLAPSE_STRIKE))
                     garouImpact(target, strikeId);
             }
             else impactCue(target, damage.tier(), strikeId);
@@ -124,11 +135,16 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
     @Override public void timeline(AbilityBook.Emission emission) {
         Timeline.Command command = emission.step().command();
         if (command instanceof Timeline.Command.Cue cue) cue(cue.cueId(), emission);
-        else if (command instanceof Timeline.Command.StrikeTarget strike)
-            strike(strike.strikeId(), resolveTarget(strike.target(), emission));
+        else if (command instanceof Timeline.Command.StrikeTarget strike) {
+            String targetId=resolveTarget(strike.target(),emission);
+            LivingEntity target=living(targetId);
+            if(!emission.timelineId().equals(SaitamaContent.TIMELINE_QUICK_BACKSTAB)
+                    || target!=null && QuickBackstabTargeting.visible(actor,target))strike(strike.strikeId(),targetId);
+        }
         else if (command instanceof Timeline.Command.TeleportToTarget teleport) {
             LivingEntity target = living(resolveTarget(teleport.target(), emission));
-            if (target != null) {
+            if (target != null && (!emission.timelineId().equals(SaitamaContent.TIMELINE_QUICK_BACKSTAB)
+                    || QuickBackstabTargeting.visible(actor,target))) {
                 Vec3 from = actor.position().add(0, actor.getBbHeight() * 0.55, 0);
                 Vec3 to = target.position().add(0, target.getBbHeight() * 0.55, 0);
                 Vec3 travel = to.subtract(from);
@@ -144,12 +160,14 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
                 actor.teleportTo(target.getX(), target.getY(), target.getZ());
             }
         } else if (command instanceof Timeline.Command.StrikeSweep sweep) {
+            GarouPhysicality.attackTerrain(actor,sweep.range(),false);
             WhirlwindCombat.sweep(actor, sweep, target -> strike(sweep.strikeId(), target));
         } else if (command instanceof Timeline.Command.StrikeArea area) {
             AABB bounds = actor.getBoundingBox().inflate(area.horizontalRadius(), area.verticalRadius(), area.horizontalRadius());
             actor.serverLevel().getEntitiesOfClass(LivingEntity.class, bounds,
                     target -> target != actor && target.isAlive()).forEach(target -> strike(area.strikeId(), target.getStringUUID()));
         } else if (command instanceof Timeline.Command.StrikeCone cone) {
+            if(GarouPhysicality.physicalStrike(cone.strikeId()))GarouPhysicality.attackTerrain(actor,cone.range(),false);
             // A barrage is steerable. Presentation follows the caster every
             // frame, so gameplay must resolve against the same current aim.
             Vec3 origin = actor.getEyePosition();
@@ -531,7 +549,7 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
             GarouAnimation.play(actor, "garou_rise", GarouContent.ASCENSION_TICKS - GarouContent.ASCENSION_IMPACT_TICK);
             return;
         }
-        if (cue.equals(GarouContent.CUE_COSMIC_RAY_BURST)) {
+        if (cue.equals(GarouContent.CUE_COSMIC_FEAR_BURST)) {
             if (!state().tags().contains(GarouContent.TAG_COSMIC)) {
                 actor.displayClientMessage(net.minecraft.network.chat.Component.translatable("technique.garou.requires_cosmic"), true);
                 return;
@@ -739,8 +757,13 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
                 (float) Math.max(0.12, travel.length()), GarouVfxPacket.STRIKE_TRAIL, 5));
         GarouVfxPacket.broadcast(level, new GarouVfxPacket(actor.getId(), contact, direction, scale, style, life));
         level.playSound(null, contact.x, contact.y, contact.z,
-                scale >= 1.6f ? SoundEvents.GENERIC_EXPLODE : SoundEvents.PLAYER_ATTACK_CRIT,
-                SoundSource.PLAYERS, scale >= 1.6f ? 1.45f : 0.75f, scale >= 1.6f ? 0.72f : 1.15f);
+                scale >= 1.6f ? SoundEvents.GENERIC_EXPLODE
+                        : strikeId.equals(GarouContent.JAB_STRIKE) || strikeId.equals(GarouContent.MONSTER_ARM_STRIKE)
+                        ? SoundEvents.PLAYER_ATTACK_WEAK : strikeId.equals(GarouContent.SIDE_KICK_STRIKE)
+                        || strikeId.equals(GarouContent.CROSS_STRIKE) ? SoundEvents.PLAYER_ATTACK_KNOCKBACK
+                        : SoundEvents.PLAYER_ATTACK_CRIT,
+                SoundSource.PLAYERS, scale >= 1.6f ? 1.45f : 0.65f, scale >= 1.6f ? 0.72f
+                        : strikeId.equals(GarouContent.JAB_STRIKE) ? 1.35f : 0.95f);
     }
 
     private Vec3 garouStrikeAnchor(Id strikeId) {
@@ -751,9 +774,13 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
         Vec3 right = new Vec3(-forward.z, 0, forward.x);
         Vec3 base = actor.position();
 
+        if (strikeId.equals(GarouContent.JAB_STRIKE) && GarouCombatSystem.lowerHandStrike(actor))
+            return base.add(right.scale(-0.35)).add(forward.scale(0.65)).add(0, 0.95, 0);
         if (strikeId.equals(GarouContent.MONSTER_ARM_STRIKE))
             return base.add(right.scale(GarouMonsterization.strikingHand(actor) == 0 ? -0.35 : 0.35))
                     .add(forward.scale(0.65)).add(0, 0.95, 0);
+        if (strikeId.equals(GarouContent.JAB_STRIKE))
+            return base.add(right.scale(-0.34)).add(forward.scale(0.48)).add(0, 1.17, 0);
         if (strikeId.equals(GarouContent.SIDE_KICK_STRIKE))
             return base.add(right.scale(0.43)).add(forward.scale(0.58)).add(0, 0.72, 0);
         if (strikeId.equals(GarouContent.UPPERCUT_STRIKE))
@@ -770,7 +797,7 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
         if (strikeId.equals(GarouContent.JAB_STRIKE) || strikeId.equals(GarouContent.MONSTER_ARM_STRIKE))
             return GarouVfxPacket.JAB_IMPACT;
         if (strikeId.equals(GarouContent.WHIRLWIND_STRIKE)) return GarouVfxPacket.WHIRLWIND_CUTS;
-        if (strikeId.equals(GarouContent.CROSS_STRIKE)) return GarouVfxPacket.CROSS_IMPACT;
+        if (strikeId.equals(GarouContent.CROSS_STRIKE) || strikeId.equals(GarouContent.HEAVY_STRIKE)) return GarouVfxPacket.CROSS_IMPACT;
         if (strikeId.equals(GarouContent.SIDE_KICK_STRIKE)) return GarouVfxPacket.SIDE_KICK_IMPACT;
         if (strikeId.equals(GarouContent.UPPERCUT_STRIKE)) return GarouVfxPacket.UPPERCUT_IMPACT;
         if (strikeId.equals(GarouContent.CROSS_FANG_STRIKE)) return GarouVfxPacket.CROSS_FANG;
@@ -808,7 +835,11 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
         // a finisher of the basic string knocks its target off balance: the storm can pin it
         if (strikeId.equals(GarouContent.CROSS_STRIKE) || strikeId.equals(GarouContent.SIDE_KICK_STRIKE))
             GodSlayerHold.launched(target);
-        if (strikeId.equals(GarouContent.CROSS_STRIKE)) target.knockback(1.35, away.x, away.z);
+        if (strikeId.equals(GarouContent.JAB_STRIKE) || strikeId.equals(GarouContent.MONSTER_ARM_STRIKE))
+            target.knockback(0.12, away.x, away.z);
+        else if (strikeId.equals(GarouContent.FLOW_STRIKE) || strikeId.equals(GarouContent.MARTIAL_STRIKE))
+            target.knockback(0.18, away.x, away.z);
+        else if (strikeId.equals(GarouContent.CROSS_STRIKE)) target.knockback(1.35, away.x, away.z);
         else if (strikeId.equals(GarouContent.SIDE_KICK_STRIKE)) target.knockback(2.8, away.x, away.z);
         else if (strikeId.equals(GarouContent.UPPERCUT_STRIKE)) {
             GodSlayerHold.launched(target);

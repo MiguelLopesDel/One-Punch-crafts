@@ -13,6 +13,7 @@ public final class GarouMinecraftSystem {
     private GarouMinecraftSystem() {}
 
     public static void clear(ServerPlayer player) {
+        GarouPhysicality.clear(player);
         GarouCombatSystem.clear(player);
         GarouMonsterization.clear(player);
     }
@@ -21,9 +22,19 @@ public final class GarouMinecraftSystem {
         var state = HelpUtility.getSkillData(player).getPowerState();
         if (!state.powerSetId().equals(GarouContent.POWER_SET)) return;
 
+        if (GarouContent.DEFERRED_TECHNIQUES.contains(GarouContent.OPPONENT_MODE)
+                && (state.tags().contains(GarouContent.TAG_MODE) || state.tags().contains(GarouContent.TAG_MODE_SAITAMA))) {
+            // Remove a previously saved prototype buff along with its disabled wheel entry.
+            while (state.tags().contains(GarouContent.TAG_MODE)) state.tags().remove(GarouContent.TAG_MODE);
+            while (state.tags().contains(GarouContent.TAG_MODE_SAITAMA)) state.tags().remove(GarouContent.TAG_MODE_SAITAMA);
+            com.onepunchcrafts.network.NetworkRegister.sendToPlayer(player,
+                    new com.onepunchcrafts.network.packet.PowerStateSnapshotPacket(PowerStateCodec.encode(state)));
+        }
+
         GarouMonsterization.tick(player);
         GarouCosmicAwakening.tick(player);
         GarouVitality.tick(player);
+        GarouPhysicality.tick(player);
         int stage = GarouMonsterization.stage(player);
         boolean cosmic = state.tags().contains(GarouContent.TAG_COSMIC);
         boolean saitamaMode = state.tags().contains(GarouContent.TAG_MODE_SAITAMA);
@@ -37,7 +48,7 @@ public final class GarouMinecraftSystem {
                     player.getHealth(), oldMax, player.getMaxHealth()));
         if (player.getHealth() > player.getMaxHealth()) player.setHealth(player.getMaxHealth());
         // Rooted for the ascension: walking is zeroed here, jumping and turning by the caster's client.
-        set(player, Attributes.MOVEMENT_SPEED, ascending ? 0 : cosmic ? 0.24 : com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.speed(stage));
+        set(player, Attributes.MOVEMENT_SPEED, ascending ? 0 : cosmic ? 0.55 : com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.speed(stage));
         if (ascending) player.setDeltaMovement(0, Math.min(0, player.getDeltaMovement().y), 0);
         set(player, Attributes.ATTACK_SPEED, cosmic ? (saitamaMode ? 25 : 22) : com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.attackSpeed(stage));
         set(player, Attributes.KNOCKBACK_RESISTANCE, cosmic ? 0.9 : com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.stability(stage));

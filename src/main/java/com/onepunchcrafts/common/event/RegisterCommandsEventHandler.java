@@ -13,5 +13,6 @@ public class RegisterCommandsEventHandler {
     public static void onServerStarting(RegisterCommandsEvent event) {
         OneUtilCommand.register(event.getDispatcher());
         GamerUtilCommand.register(event.getDispatcher());
+        com.onepunchcrafts.common.command.GarouEvolutionCommand.register(event.getDispatcher());
     }
 }

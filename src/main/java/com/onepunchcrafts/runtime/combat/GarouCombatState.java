@@ -32,6 +32,12 @@ public final class GarouCombatState {
         return true;
     }
 
+    public void stopDash() {
+        dashStarted=false;
+        dashUntil=0;
+        dashDirection=Direction.ZERO;
+    }
+
     public boolean dashing(long now) {
         return dashStarted && now >= dashStartedAt && now < dashUntil;
     }

@@ -15,11 +15,15 @@ public final class MartialString {
     private long lastPunch = Long.MIN_VALUE;
     private int next;
 
+    /** Previewing a wind-up does not advance the string; a cancelled attack earns no finisher. */
+    public int peek(long now) {
+        return lastPunch == Long.MIN_VALUE || now < lastPunch || now - lastPunch > WINDOW_TICKS ? 0 : next;
+    }
+
     /** Registers a punch thrown at `now` and returns its place in the string, from 0. */
     public int punch(long now) {
-        if (lastPunch == Long.MIN_VALUE || now < lastPunch || now - lastPunch > WINDOW_TICKS) next = 0;
-        int hit = next;
-        next = (next + 1) % LENGTH;
+        int hit = peek(now);
+        next = (hit + 1) % LENGTH;
         lastPunch = now;
         return hit;
     }

@@ -381,15 +381,20 @@ class PowerEngineTest {
         assertEquals(List.of(0, 1), engine.availablePages(state));
         List<Id> visible = engine.availablePages(state).stream()
                 .flatMap(page -> engine.availableTechniques(state, page).stream()).toList();
-        assertEquals(8, visible.size(), "4 martial techniques and 4 form controls");
-        assertTrue(visible.containsAll(List.of(GarouContent.GOD_SLAYER, GarouContent.CROSS_FANG,
-                GarouContent.OPPONENT_MODE, GarouContent.COSMIC_FEAR_MODE)));
+        assertEquals(List.of(GarouContent.FLOWING_WATER, GarouContent.WHIRLWIND,
+                GarouContent.CROSS_FANG, GarouContent.GOD_SLAYER, GarouContent.MONSTERIZATION,
+                GarouContent.COSMIC_FEAR_MODE), visible,
+                "4 martial techniques and 2 enabled form controls; unfinished techniques stay hidden");
         assertTrue(visible.stream().noneMatch(GarouContent.COSMIC_TECHNIQUES::contains));
         state.tags().add(GarouContent.TAG_ASCENDING);
         assertEquals(List.of(0, 1), engine.availablePages(state), "the cinematic alone must not unlock cosmic moves");
+        assertFalse(engine.isAvailable(state, GarouContent.MONSTERIZATION));
+        state.tags().remove(GarouContent.TAG_ASCENDING);
         state.tags().add(GarouContent.TAG_COSMIC);
-        assertEquals(List.of(0, 1, 2, 3), engine.availablePages(state));
-        for (Id technique : GarouContent.COSMIC_TECHNIQUES) assertTrue(engine.isAvailable(state, technique));
+        assertEquals(List.of(0, 1, 2), engine.availablePages(state));
+        assertFalse(engine.isAvailable(state, GarouContent.MONSTERIZATION));
+        for (Id technique : GarouContent.COSMIC_TECHNIQUES)
+            assertEquals(!GarouContent.DEFERRED_TECHNIQUES.contains(technique), engine.isAvailable(state, technique));
     }
 
     @Test
@@ -459,10 +464,10 @@ class PowerEngineTest {
         PowerState state = new PowerState();
         engine.assign(state, GarouContent.POWER_SET);
         state.tags().add(GarouContent.TAG_COSMIC);
-        state.abilities().restoreSelection(GarouContent.GAMMA_RAY_BURST, GarouContent.FLOWING_WATER, 2);
+        state.abilities().restoreSelection(GarouContent.GRAVITY_KNUCKLE, GarouContent.FLOWING_WATER, 3);
         engine.tick(state, 12, new RecordingSink());
-        assertEquals(GarouContent.GAMMA_RAY_BURST, state.abilities().selectedTechnique());
-        assertEquals(3, state.abilities().selectedPage());
+        assertEquals(GarouContent.GRAVITY_KNUCKLE, state.abilities().selectedTechnique());
+        assertEquals(2, state.abilities().selectedPage());
     }
 
     @Test

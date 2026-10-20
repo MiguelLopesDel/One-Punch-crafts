@@ -31,6 +31,7 @@ public final class VfxQuadBatch implements AutoCloseable {
     private final PoseStack poseStack;
     private final Matrix4f matrix;
     private final Vec3 camera;
+    private RenderType material=RenderType.lightning();
 
     private VfxQuadBatch(MultiBufferSource.BufferSource bufferSource, VertexConsumer buffer,
                          PoseStack poseStack, Matrix4f matrix, Vec3 camera) {
@@ -52,14 +53,31 @@ public final class VfxQuadBatch implements AutoCloseable {
         return new VfxQuadBatch(bufferSource, buffer, poseStack, poseStack.last().pose(), camera);
     }
 
+    public static VfxQuadBatch begin(RenderLevelStageEvent event,RenderType material) {
+        Minecraft minecraft=Minecraft.getInstance();
+        var source=minecraft.renderBuffers().bufferSource();
+        var stack=event.getPoseStack();var camera=event.getCamera().getPosition();
+        stack.pushPose();stack.translate(-camera.x,-camera.y,-camera.z);
+        var batch=new VfxQuadBatch(source,source.getBuffer(material),stack,stack.last().pose(),camera);
+        batch.material=material;return batch;
+    }
+
     @Override
     public void close() {
-        bufferSource.endBatch(RenderType.lightning());
+        bufferSource.endBatch(material);
         poseStack.popPose();
     }
 
     public Vec3 camera() {
         return camera;
+    }
+
+    /** Double-sided surface tint with world-space corners. */
+    public void quad(Vec3 a, Vec3 b, Vec3 c, Vec3 d, float r, float g, float blue, float alpha) {
+        vertex(a,r,g,blue,alpha); vertex(b,r,g,blue,alpha);
+        vertex(c,r,g,blue,alpha); vertex(d,r,g,blue,alpha);
+        vertex(d,r,g,blue,alpha); vertex(c,r,g,blue,alpha);
+        vertex(b,r,g,blue,alpha); vertex(a,r,g,blue,alpha);
     }
 
     /** Camera-aligned strip between two world points. */

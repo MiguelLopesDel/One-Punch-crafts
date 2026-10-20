@@ -36,16 +36,21 @@ public final class GarouContent {
     public static final Id NUCLEAR_GRAVITY_KNUCKLE = id("ability/garou_nuclear_fission_gravity_knuckle");
     public static final Id PORTAL_STRIKE = id("ability/garou_portal_strike");
     public static final Id PORTAL_COMBO = id("ability/garou_portal_combo");
-    public static final Id COSMIC_RAY_BURST = id("ability/garou_cosmic_fear_burst");
+    public static final Id COSMIC_FEAR_BURST = id("ability/garou_cosmic_fear_burst");
     public static final Id GAMMA_RAY_BURST = id("ability/garou_gamma_ray_burst");
     public static final Id COPIED_SERIOUS_PUNCH = id("ability/garou_copied_serious_punch");
     public static final Id COSMIC_CALAMITY = id("ability/garou_cosmic_calamity_combo");
 
     /** Phenomenon reproduction and spatial powers acquired with Cosmic Fear Mode. */
     public static final Set<Id> COSMIC_TECHNIQUES = Set.of(GRAVITY_KNUCKLE, NUCLEAR_FISSION,
-            NUCLEAR_GRAVITY_KNUCKLE, PORTAL_STRIKE, PORTAL_COMBO, COSMIC_RAY_BURST,
+            NUCLEAR_GRAVITY_KNUCKLE, PORTAL_STRIKE, PORTAL_COMBO, COSMIC_FEAR_BURST,
             GAMMA_RAY_BURST, COPIED_SERIOUS_PUNCH, COSMIC_CALAMITY);
 
+    /** Keep save identifiers and prototype assets, but withhold unfinished mechanics/presentation. */
+    public static final Set<Id> DEFERRED_TECHNIQUES = Set.of(OPPONENT_MODE, PORTAL_STRIKE, PORTAL_COMBO,
+            COSMIC_FEAR_BURST, GAMMA_RAY_BURST, COPIED_SERIOUS_PUNCH, COSMIC_CALAMITY);
+
+    public static final Id HEAVY_STRIKE = id("strike/garou_heavy_punch");
     public static final Id JAB_STRIKE = id("strike/garou_jab");
     public static final Id FLOW_STRIKE = id("strike/garou_flowing_water");
     // Retain the legacy damage identifier; Hero Hunter is no longer a selectable technique.
@@ -77,7 +82,7 @@ public final class GarouContent {
     public static final Id CALAMITY_STRIKE = id("strike/garou_cosmic_calamity");
 
     public static final Id MONSTER_ARM_STRIKE = id("strike/garou_monster_arm");
-    public static final Set<Id> GAROU_STRIKES = Set.of(MONSTER_ARM_STRIKE, JAB_STRIKE, GOD_SLAYER_STORM_STRIKE, FLOW_STRIKE, CROSS_FANG_FLOW_STRIKE, CROSS_FANG_CUT_STRIKE, MARTIAL_STRIKE, WHIRLWIND_STRIKE,
+    public static final Set<Id> GAROU_STRIKES = Set.of(HEAVY_STRIKE, MONSTER_ARM_STRIKE, JAB_STRIKE, GOD_SLAYER_STORM_STRIKE, FLOW_STRIKE, CROSS_FANG_FLOW_STRIKE, CROSS_FANG_CUT_STRIKE, MARTIAL_STRIKE, WHIRLWIND_STRIKE,
             CROSS_STRIKE, SIDE_KICK_STRIKE, UPPERCUT_STRIKE, CROSS_FANG_STRIKE, GOD_SLAYER_STRIKE,
             GRAVITY_STRIKE, GRAVITY_CRUSH_STRIKE, GRAVITY_COLLAPSE_STRIKE, NUCLEAR_STRIKE, NUCLEAR_GRAVITY_STRIKE, NUCLEAR_GRAVITY_BURST_STRIKE, PORTAL_STRIKE_DAMAGE,
             COSMIC_BURST_STRIKE, COSMIC_STRIKE, COPIED_SERIOUS_STRIKE, CALAMITY_STRIKE);
@@ -190,7 +195,7 @@ public final class GarouContent {
             NUCLEAR_GRAVITY_RELEASE_AT = 30;
     public static final Id CUE_PORTAL = id("cue/garou_portal");
     public static final Id CUE_PORTAL_COMBO = id("cue/garou_portal_combo");
-    public static final Id CUE_COSMIC_RAY_BURST = id("cue/garou_cosmic_fear_burst");
+    public static final Id CUE_COSMIC_FEAR_BURST = id("cue/garou_cosmic_fear_burst");
     public static final Id CUE_COPIED_SERIOUS = id("cue/garou_copied_serious");
     public static final Id CUE_COSMIC_CALAMITY = id("cue/garou_cosmic_calamity");
     public static final Id CUE_GAMMA_CHARGE = id("cue/garou_gamma_charge");
@@ -218,13 +223,14 @@ public final class GarouContent {
                 new PowerSetDefinition.TechniquePage("technique.page.garou_forms", List.of(
                         MONSTERIZATION, COSMIC_FEAR_MODE, OPPONENT_MODE)),
                 new PowerSetDefinition.TechniquePage("technique.page.garou_cosmic", List.of(
-                        GRAVITY_KNUCKLE, NUCLEAR_FISSION, NUCLEAR_GRAVITY_KNUCKLE, COSMIC_RAY_BURST)),
+                        GRAVITY_KNUCKLE, NUCLEAR_FISSION, NUCLEAR_GRAVITY_KNUCKLE, COSMIC_FEAR_BURST)),
                 new PowerSetDefinition.TechniquePage("technique.page.garou_spatial", List.of(
                         PORTAL_STRIKE, PORTAL_COMBO, GAMMA_RAY_BURST, COPIED_SERIOUS_PUNCH, COSMIC_CALAMITY))
         )));
     }
 
     private static void registerStrikes(PowerRegistries registries) {
+        registries.strikes.register(HEAVY_STRIKE, strike(HEAVY_STRIKE, DamageTier.ENHANCED, 350_000));
         registries.strikes.register(JAB_STRIKE, strike(JAB_STRIKE, DamageTier.ENHANCED, 80_000));
         registries.strikes.register(FLOW_STRIKE, strike(FLOW_STRIKE, DamageTier.ENHANCED, 125_000));
         registries.strikes.register(CROSS_FANG_FLOW_STRIKE, strike(CROSS_FANG_FLOW_STRIKE, DamageTier.ENHANCED, 70_000));
@@ -346,8 +352,8 @@ public final class GarouContent {
                 .at(15, new Timeline.Command.StrikeTarget(PORTAL_STRIKE_DAMAGE, Timeline.TargetRef.PRIMARY))
                 .at(19, new Timeline.Command.StrikeTarget(PORTAL_STRIKE_DAMAGE, Timeline.TargetRef.PRIMARY))
                 .at(25, new Timeline.Command.StrikeTarget(CROSS_FANG_STRIKE, Timeline.TargetRef.PRIMARY)).build()));
-        registries.abilities.register(COSMIC_RAY_BURST, cast(COSMIC_RAY_BURST,
-                Timeline.builder(id("timeline/garou_cosmic_fear_burst"), 18).cue(0, CUE_COSMIC_RAY_BURST)
+        registries.abilities.register(COSMIC_FEAR_BURST, cast(COSMIC_FEAR_BURST,
+                Timeline.builder(id("timeline/garou_cosmic_fear_burst"), 18).cue(0, CUE_COSMIC_FEAR_BURST)
                         .at(6, new Timeline.Command.StrikeArea(COSMIC_BURST_STRIKE, 10, 5)).build()));
         registries.abilities.register(GAMMA_RAY_BURST, cast(GAMMA_RAY_BURST,
                 Timeline.builder(id("timeline/garou_gamma_ray_burst"), 42)
@@ -440,7 +446,7 @@ public final class GarouContent {
         registerCast(registries, NUCLEAR_GRAVITY_KNUCKLE, "technique.garou.nuclear_gravity_knuckle");
         registerCast(registries, PORTAL_STRIKE, "technique.garou.portal_strike");
         registerCast(registries, PORTAL_COMBO, "technique.garou.portal_combo");
-        registerCast(registries, COSMIC_RAY_BURST, "technique.garou.cosmic_fear_burst");
+        registerCast(registries, COSMIC_FEAR_BURST, "technique.garou.cosmic_fear_burst");
         registerCast(registries, GAMMA_RAY_BURST, "technique.garou.gamma_ray_burst");
         registerCast(registries, COPIED_SERIOUS_PUNCH, "technique.garou.copied_serious_punch");
         registerCast(registries, COSMIC_CALAMITY, "technique.garou.cosmic_calamity");
@@ -448,7 +454,7 @@ public final class GarouContent {
 
     private static Technique combat(Id id, String name, String primary, String active) {
         return new Technique(id, Optional.of(id), new Technique.ActiveAction.Cast(id),
-                new Technique.Presentation(name, Optional.of(primary), Optional.of(active), ICON), requirements(id));
+                new Technique.Presentation(name, Optional.of(primary), Optional.of(active), icon(id)), requirements(id));
     }
 
     private static void registerCast(PowerRegistries registries, Id id, String name) {
@@ -457,8 +463,15 @@ public final class GarouContent {
 
     private static void registerCast(PowerRegistries registries, Id id, String name, String active) {
         registries.techniques.register(id, new Technique(id, Optional.empty(), new Technique.ActiveAction.Cast(id),
-                new Technique.Presentation(name, Optional.empty(), Optional.of(active), ICON), requirements(id),
-                id.equals(MONSTERIZATION) ? Set.of(TAG_COSMIC, TAG_ASCENDING) : Set.of()));
+                new Technique.Presentation(name, Optional.empty(), Optional.of(active), icon(id)), requirements(id),
+                id.equals(MONSTERIZATION) ? Set.of(TAG_COSMIC, TAG_ASCENDING) : Set.of())
+                .withEnabled(!DEFERRED_TECHNIQUES.contains(id)));
+    }
+
+    private static Id icon(Id technique) {
+        if(DEFERRED_TECHNIQUES.contains(technique) || technique.equals(ADAPTATION))return ICON;
+        String name=technique.path().substring(technique.path().lastIndexOf('/')+1);
+        return id("textures/gui/techniques/"+name+"_art.png");
     }
 
     private static Set<Id> requirements(Id technique) {
@@ -478,7 +491,7 @@ public final class GarouContent {
             Map.entry(NUCLEAR_GRAVITY_KNUCKLE, fatigue(2, 14)),
             Map.entry(PORTAL_STRIKE, fatigue(4, 8)),
             Map.entry(PORTAL_COMBO, fatigue(2, 10)),
-            Map.entry(COSMIC_RAY_BURST, fatigue(3, 10)),
+            Map.entry(COSMIC_FEAR_BURST, fatigue(3, 10)),
             Map.entry(GAMMA_RAY_BURST, fatigue(3, 10)),
             Map.entry(COPIED_SERIOUS_PUNCH, fatigue(1, 20)),
             Map.entry(COSMIC_CALAMITY, fatigue(1, 30)));

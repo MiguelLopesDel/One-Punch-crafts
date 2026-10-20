@@ -96,5 +96,13 @@ public final class GarouMovementMath {
                 : new Vector(0, 0, 0);
     }
 
+    /** A committed burst along the crosshair, independent of walking inputs. */
+    public static Vector aimedDash(float yaw, float pitch, boolean cosmic) {
+        double y=Math.toRadians(Float.isFinite(yaw)?yaw:0);
+        double p=Math.toRadians(Float.isFinite(pitch)?Math.max(-90,Math.min(90,pitch)):0);
+        double speed=cosmic?COSMIC_DASH_SPEED:BASE_DASH_SPEED;
+        return new Vector(-Math.sin(y)*Math.cos(p)*speed,-Math.sin(p)*speed,Math.cos(y)*Math.cos(p)*speed);
+    }
+
     public record Vector(double x, double y, double z) {}
 }
