@@ -6,7 +6,6 @@ import com.onepunchcrafts.client.gui.CsrcOptionsScreen;
 import com.onepunchcrafts.client.gui.GuiDimension;
 import com.onepunchcrafts.client.gui.TechniqueWheelScreen;
 import com.onepunchcrafts.client.input.TechniqueSelectorKeyState;
-import com.onepunchcrafts.client.power.SaitamaClientSystem;
 import com.onepunchcrafts.common.capability.OnePunchPlayer;
 import com.onepunchcrafts.common.skills.boros.BorosPack;
 import com.onepunchcrafts.common.skills.saitama.ExtremeSpeed;
@@ -70,13 +69,16 @@ public class ClientTickEventHandler {
             manageTechniqueSelector(minecraft, player);
             buttonsManager(player, playerExist);
             sendBorosMovementInput(minecraft, player, playerExist);
-            if (playerExist) SaitamaClientSystem.tick(player);
         }
     }
 
     private static void sendBorosMovementInput(Minecraft minecraft, LocalPlayer player, boolean playerExist) {
         if (!playerExist || !(HelpUtility.getSkillData(player).getSkillPack() instanceof BorosPack)) return;
-        if (minecraft.screen != null || minecraft.isPaused()) return;
+        if (minecraft.isPaused()) return;
+        if (minecraft.screen != null) {
+            NetworkRegister.sendToServer(new BorosMovementInputPacket(false,false,false,false,false,false,false));
+            return;
+        }
 
         NetworkRegister.sendToServer(new BorosMovementInputPacket(
                 minecraft.options.keyUp.isDown(),

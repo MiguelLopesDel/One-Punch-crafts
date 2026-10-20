@@ -1,17 +1,26 @@
 {
   "required": true,
+  "minVersion": "0.8.5",
   "package": "com.onepunchcrafts.common.mixin",
   "refmap": "mixins.onepunchcrafts.refmap.json",
   "mixins": [
     "MixinBlockBehaviour",
     "MixinLivingEntity",
+    "MixinSaitamaExtremeMove",
+    "MixinBorosFlightMove",
+    "LivingEntityHealthAccessor",
+    "MixinSaitamaSynchedHealth",
     "MixinPlayer",
+    "MixinSaitamaDirectDeath",
     "MixinServerGamePacketListenerImpl"
   ],
   "priority": 2147483647,
   "client": [
     "MixinCamera",
-    "MixinGui"
-    ,"MixinGarouFlightTravel"
+    "MixinGui",
+    "MixinGarouFlightTravel",
+    "MixinBorosFlightTravel",
+    "MixinBorosClientCollision",
+    "MixinGarouMovementCorrection"
   ]
 }

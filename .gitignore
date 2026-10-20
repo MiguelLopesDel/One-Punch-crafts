@@ -35,3 +35,6 @@ changelog.txt
 
 # Files from Forge MDK
 forge*changelog.txt
+
+# python tool caches
+__pycache__/

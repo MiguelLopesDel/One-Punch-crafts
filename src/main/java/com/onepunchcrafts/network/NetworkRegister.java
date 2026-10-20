@@ -15,12 +15,21 @@ import static com.onepunchcrafts.OnePunchCrafts.MODID;
 public class NetworkRegister {
 
     private static int id = 0;
-    private static final String PROTOCOL_VERSION = "14";
+    private static final String PROTOCOL_VERSION = "29";
     private static final SimpleChannel INSTANCE = NetworkRegistry.newSimpleChannel(new ResourceLocation(MODID, "main"),
             () -> PROTOCOL_VERSION, PROTOCOL_VERSION::equals, PROTOCOL_VERSION::equals
     );
 
     public static void registerMessages() {
+        INSTANCE.messageBuilder(BorosThrowVfxPacket.class,++id,NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(BorosThrowVfxPacket::encode).decoder(BorosThrowVfxPacket::new)
+                .consumerMainThread(BorosThrowVfxPacket::handle).add();
+        INSTANCE.messageBuilder(BorosStrikeVfxPacket.class,++id,NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(BorosStrikeVfxPacket::encode).decoder(BorosStrikeVfxPacket::new)
+                .consumerMainThread(BorosStrikeVfxPacket::handle).add();
+        INSTANCE.messageBuilder(BorosGrappleEscapePacket.class, ++id, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(BorosGrappleEscapePacket::encode).decoder(BorosGrappleEscapePacket::new)
+                .consumerMainThread(BorosGrappleEscapePacket::handle).add();
         INSTANCE.messageBuilder(PlayerSyncPacket.class, ++id, null)
                 .encoder(PlayerSyncPacket::encode)
                 .decoder(PlayerSyncPacket::new)
@@ -81,6 +90,11 @@ public class NetworkRegister {
                 .decoder(ScreenEffectPacket::new)
                 .consumerMainThread(ScreenEffectPacket::handle)
                 .add();
+        INSTANCE.messageBuilder(SaitamaSpeedInputPacket.class, ++id, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(SaitamaSpeedInputPacket::encode)
+                .decoder(SaitamaSpeedInputPacket::new)
+                .consumerMainThread(SaitamaSpeedInputPacket::handle)
+                .add();
         INSTANCE.messageBuilder(BorosMovementInputPacket.class, ++id, NetworkDirection.PLAY_TO_SERVER)
                 .encoder(BorosMovementInputPacket::encode)
                 .decoder(BorosMovementInputPacket::new)
@@ -90,6 +104,16 @@ public class NetworkRegister {
                 .encoder(BorosCsrcVfxPacket::encode)
                 .decoder(BorosCsrcVfxPacket::new)
                 .consumerMainThread(BorosCsrcVfxPacket::handle)
+                .add();
+        INSTANCE.messageBuilder(BorosFlightObstructionPacket.class, ++id, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(BorosFlightObstructionPacket::encode)
+                .decoder(BorosFlightObstructionPacket::new)
+                .consumerMainThread(BorosFlightObstructionPacket::handle)
+                .add();
+        INSTANCE.messageBuilder(BorosFlightVfxPacket.class, ++id, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(BorosFlightVfxPacket::encode)
+                .decoder(BorosFlightVfxPacket::new)
+                .consumerMainThread(BorosFlightVfxPacket::handle)
                 .add();
         INSTANCE.messageBuilder(BorosBeamVfxPacket.class, ++id, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(BorosBeamVfxPacket::encode)
