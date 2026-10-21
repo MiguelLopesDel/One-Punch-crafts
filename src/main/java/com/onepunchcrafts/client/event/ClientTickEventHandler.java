@@ -57,6 +57,7 @@ public class ClientTickEventHandler {
     private static final int TECHNIQUE_WHEEL_HOLD_TICKS = 4;
     private static boolean techniqueKeyWasDown;
     private static boolean techniqueWheelOpened;
+    private static boolean techniquePressBeganInWheel;
     private static int techniqueKeyHeldTicks;
 
     @SubscribeEvent
@@ -136,6 +137,7 @@ public class ClientTickEventHandler {
             if (!techniqueKeyWasDown) {
                 techniqueKeyHeldTicks = 0;
                 techniqueWheelOpened = false;
+                techniquePressBeganInWheel = minecraft.screen instanceof TechniqueWheelScreen;
             } else {
                 techniqueKeyHeldTicks++;
             }
@@ -145,7 +147,7 @@ public class ClientTickEventHandler {
                 techniqueWheelOpened = true;
             }
         } else if (techniqueKeyWasDown) {
-            if (techniqueWheelOpened) {
+            if (!TechniqueSelectorKeyState.swapsOnRelease(techniqueWheelOpened, techniquePressBeganInWheel)) {
                 if (minecraft.screen instanceof TechniqueWheelScreen wheel) wheel.releaseSelectionKey();
             } else {
                 if (state.abilities().previousTechnique() != null) {
@@ -179,6 +181,7 @@ public class ClientTickEventHandler {
     private static void resetTechniqueKey() {
         techniqueKeyWasDown = false;
         techniqueWheelOpened = false;
+        techniquePressBeganInWheel = false;
         techniqueKeyHeldTicks = 0;
     }
 
