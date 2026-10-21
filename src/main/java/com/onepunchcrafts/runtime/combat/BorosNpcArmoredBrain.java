@@ -3,8 +3,14 @@ package com.onepunchcrafts.runtime.combat;
 import com.onepunchcrafts.runtime.combat.BorosNpcRules.Action;
 import com.onepunchcrafts.runtime.combat.BorosNpcRules.Situation;
 
-/** Armored Boros invites attacks, punishes commitment and briefly tests the opponent. */
+/**
+ * Armored Boros invites attacks, punishes commitment and briefly tests the opponent. Worn out by weak
+ * opponents for minutes, he loses patience: irritated, he stops testing and laughing and hunts them
+ * down with dashes, rushes, full strings and volleys.
+ */
 public final class BorosNpcArmoredBrain {
+    private boolean irritated;
+    public void irritated(boolean value){irritated=value;}
     public record Choice(Action action,boolean counter) {}
     private int barrage,nextScare=160,retreatAttempts,orbitSegments;
     private boolean tauntPending;
@@ -28,12 +34,26 @@ public final class BorosNpcArmoredBrain {
         if(++retreatAttempts>2){tauntPending=false;retreatAttempts=0;return new Choice(Action.ORBIT,false);}
         return new Choice(Action.STANDOFF,false);
     }
+    /** No more patience: always closing in, striking in full strings, or firing volleys from range. */
+    private Choice furious(Situation s) {
+        if(barrage>0){barrage--;return new Choice(Action.ENERGY_BLAST,false);}
+        if(s.distance()>10) {
+            if(random.nextFloat()<.4f){barrage=2;return new Choice(Action.ENERGY_BLAST,false);}
+            return new Choice(Action.DASH,false);
+        }
+        if(s.distance()>4)return new Choice(random.nextFloat()<.5f?Action.RUSH:Action.DASH,false);
+        if(landed && lastHit==Action.JAB){landed=false;return new Choice(Action.CROSS,false);}
+        if(landed && lastHit==Action.CROSS){landed=false;return new Choice(Action.KICK,false);}
+        if(landed && lastHit==Action.KICK){landed=false;return new Choice(Action.RUSH,false);}
+        return new Choice(random.nextFloat()<.4f?Action.RUSH:Action.JAB,false);
+    }
     public Choice decide(Situation s,int blocked,boolean projectile) {
         if(BorosNpcRules.releaseArmor(s.healthShare(),1))return new Choice(Action.RELEASE,false);
         if(!s.visible())return new Choice(Action.ORBIT,false);
         if(blocked>=6)return new Choice(s.previous()==Action.ORBIT?Action.DASH:Action.ORBIT,false);
         Action reaction=react(s,projectile);
         if(reaction!=Action.IDLE)return new Choice(reaction,false);
+        if(irritated)return furious(s);
         if(s.previous()==Action.TAUNT)return new Choice(Action.WATCH,false);
         if(barrage>0){barrage--;return new Choice(Action.ENERGY_BLAST,false);}
         if(s.combatTicks()>=nextScare) {

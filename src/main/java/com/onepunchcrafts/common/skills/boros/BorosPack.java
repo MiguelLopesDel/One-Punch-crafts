@@ -80,10 +80,9 @@ public class BorosPack extends SyncableSkillPack {
 
     @Getter
     private final float MAX_HEALTH = (float) BorosMitigationInterceptor.MAX_HEALTH;
-    private final double BASE_ATTACK_DAMAGE = 100_000.0;
+    private final double BASE_ATTACK_DAMAGE = com.onepunchcrafts.runtime.combat.BorosDamageRules.PLAYER_ATTACK;
     // Anything above this is Serious Punch territory and bypasses Boros' durability.
-    private static final float SERIOUS_DAMAGE_THRESHOLD = 1.0e12f;
-    private static final float MAX_DAMAGE_FRACTION_PER_HIT = 0.08f;
+    private static final float MAX_DAMAGE_FRACTION_PER_HIT = (float) com.onepunchcrafts.runtime.combat.BorosDamageRules.MAX_SHARE_PER_HIT;
 
     @Setter
     @Getter
@@ -135,6 +134,7 @@ public class BorosPack extends SyncableSkillPack {
 
     // Variáveis internas para controle da regeneração (não precisam de sync pois o efeito é no servidor)
     private int activeRegenTicks = 0;
+    private int rebuildTicks = 0;
     // Canon: Boros reassembles his whole body in seconds — restores 25% of max HP over 5s.
     private final float REGEN_TOTAL_AMOUNT = MAX_HEALTH * 0.25f;
 
@@ -284,6 +284,7 @@ public class BorosPack extends SyncableSkillPack {
         event.getEntity().setHealth(this.getMAX_HEALTH());
 
         this.energy = BorosConfig.MAX_ENERGY;
+        this.rebuildTicks = 0;
         this.config.setExhausted(false);
         this.setCurrentForm((short) 0);
         this.setMeteoricBurstActive(false);
@@ -370,6 +371,7 @@ public class BorosPack extends SyncableSkillPack {
             handleBorosMovement(serverPlayer);
             handleUltraRegenerationTick(serverPlayer);
             handlePassiveRegeneration(serverPlayer);
+            handleRebuild(serverPlayer);
             manageEffectsAndAttributes(event);
             handleMeteoricBurstEffects(event);
             this.tickSync(serverPlayer);
@@ -420,20 +422,7 @@ public class BorosPack extends SyncableSkillPack {
     }
 
     private void handleEnergyPropulsion(ServerPlayer player) {
-        float tickCost = BorosConfig.FLIGHT_COST * switch (currentForm) {
-            case 0 -> 0.75f;
-            case 1 -> 1.2f;
-            case 2 -> 2.5f;
-            default -> 1.0f;
-        };
-
-        if (!consumeEnergy(tickCost)) {
-            setFlightActive(false);
-            propulsionSpeed = 0;
-            player.sendSystemMessage(Component.translatable("skill.boros.flight.no_energy"));
-            return;
-        }
-
+        // Flight is free: his energy is for fighting and regrowing.
         int keys=0;
         if(inputForward)keys|=1;if(inputBackward)keys|=2;if(inputLeft)keys|=4;if(inputRight)keys|=8;
         if(inputJump)keys|=16;if(inputSneak)keys|=32;if(inputSprint)keys|=64;
@@ -858,9 +847,65 @@ public class BorosPack extends SyncableSkillPack {
         this.activeRegenTicks = 100; // 5 segundos * 20 ticks
     }
 
+    /** Energy the Regeneration skill costs: the health it restores, at the regrowth price. */
+    public float activeRegenerationCost() {
+        return (float) com.onepunchcrafts.runtime.combat.BorosRegeneration.cost(REGEN_TOTAL_AMOUNT);
+    }
+
+    /** Regrows up to `wanted` health, paid with energy (free in creative); returns what was regrown. */
+    private float regenerate(ServerPlayer player, float wanted) {
+        float missing = Math.min(wanted, player.getMaxHealth() - player.getHealth());
+        float healed = infiniteEnergy ? missing : (float) com.onepunchcrafts.runtime.combat.BorosRegeneration.affordable(missing, config.isExhausted() ? 0 : energy);
+        if (healed <= 0) return 0;
+        if (!infiniteEnergy) energy = (float) Math.max(0, energy - com.onepunchcrafts.runtime.combat.BorosRegeneration.cost(healed));
+        player.heal(healed);
+        return healed;
+    }
+
+    /** Torn apart: he re-forms within a second, as long as the energy lasts. */
+    private void handleRebuild(ServerPlayer player) {
+        if (rebuildTicks <= 0) return;
+        rebuildTicks--;
+        float regrown = regenerate(player, MAX_HEALTH / com.onepunchcrafts.runtime.combat.BorosRegeneration.REBUILD_TICKS);
+        player.serverLevel().sendParticles(ParticleTypes.ELECTRIC_SPARK, player.getX(), player.getY() + 1.1, player.getZ(),
+                12, .5, .8, .5, .15);
+        if (regrown <= 0) rebuildTicks = 0;
+    }
+
+    /**
+     * Blows that end him for good: Serious ones and the Collapsing Star Roaring Cannon disintegrate every
+     * cell (and commands or the void are never resisted). Anything else he can regrow from.
+     */
+    private static boolean definitive(net.minecraft.world.damagesource.DamageSource source, ServerPlayer target) {
+        if (source.is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)
+                || source.is(com.onepunchcrafts.common.damage.DamagesRegistry.CSRC)) return true;
+        var strike = source.getEntity() instanceof net.minecraft.world.entity.LivingEntity attacker
+                ? com.onepunchcrafts.minecraft.MinecraftDamageAdapter.activeStrike(attacker, target) : null;
+        return strike != null && strike.tier() == com.onepunchcrafts.api.combat.DamageTier.SERIOUS;
+    }
+
+    /** A lethal blow that is not definitive tears him apart instead, while his energy pays for it. */
+    private void absorbLethal(LivingDamageEvent event, ServerPlayer target) {
+        if (definitive(event.getSource(), target)) return;
+        float energyLeft = infiniteEnergy ? Float.MAX_VALUE : config.isExhausted() ? 0 : energy;
+        var blow = com.onepunchcrafts.runtime.combat.BorosRegeneration.absorb(event.getAmount(), target.getHealth(), energyLeft);
+        if (!blow.tornApart()) {
+            if (blow.dies() && !infiniteEnergy) energy = 0;
+            return;
+        }
+        event.setAmount(blow.damage());
+        if (!infiniteEnergy) energy = (float) Math.max(0, energy - blow.energyCost());
+        if (rebuildTicks == 0) {
+            rebuildTicks = com.onepunchcrafts.runtime.combat.BorosRegeneration.REBUILD_TICKS;
+            target.serverLevel().sendParticles(ParticleTypes.EXPLOSION, target.getX(), target.getY() + 1, target.getZ(),
+                    6, .6, .9, .6, 0);
+            target.level().playSound(null, target.blockPosition(), SoundEvents.BEACON_POWER_SELECT, SoundSource.PLAYERS, 1.4f, .6f);
+        }
+    }
+
     private void handleUltraRegenerationTick(ServerPlayer player) {
         if (activeRegenTicks > 0) {
-            player.heal(REGEN_TOTAL_AMOUNT / 100f); // 25% da vida em 100 ticks
+            player.heal(REGEN_TOTAL_AMOUNT / 100f); // 25% of health over 100 ticks, paid up front
             activeRegenTicks--;
         }
     }
@@ -882,10 +927,7 @@ public class BorosPack extends SyncableSkillPack {
                     break;
             }
 
-            // Aplica a cura se for maior que 0
-            if (healAmount > 0) {
-                player.heal(healAmount);
-            }
+            if (healAmount > 0) regenerate(player, healAmount);
         }
     }
 
@@ -997,9 +1039,8 @@ public class BorosPack extends SyncableSkillPack {
         if (player.getAttribute(ForgeMod.STEP_HEIGHT_ADDITION.get()) != null)
             player.getAttribute(ForgeMod.STEP_HEIGHT_ADDITION.get()).setBaseValue(stepHeightBonus);
 
-        // Configuração de Dano de Ataque
-        // Base 100k * Multiplicador (1x, 2.5x, 10x)
-        double damage = BASE_ATTACK_DAMAGE * speedMultiplier;
+        // attack damage: base 100k times the form's scale (1x, 3x, 8x)
+        double damage = BASE_ATTACK_DAMAGE * com.onepunchcrafts.runtime.combat.BorosDamageRules.playerFormScale(currentForm);
         player.getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(damage);
 
         player.getAttribute(Attributes.MAX_HEALTH).setBaseValue(this.MAX_HEALTH);
@@ -1017,23 +1058,26 @@ public class BorosPack extends SyncableSkillPack {
         if (!(event instanceof LivingDamageEvent damageEvent)) return;
         if (!(damageEvent.getEntity() instanceof ServerPlayer target)) return;
         if (HelpUtility.getSkillData(target).getSkillPack() != this) return;
-        // Saitama Strikes already crossed BorosMitigationInterceptor before
-        // Minecraft's hurt() emitted this compatibility event.
+        mitigate(damageEvent, target);
+        absorbLethal(damageEvent, target);
+    }
+
+    private void mitigate(LivingDamageEvent damageEvent, ServerPlayer target) {
+        // A blow through the damage pipeline (Saitama's, Garou's techniques) already crossed
+        // BorosMitigationInterceptor: reducing it here again would leave Boros taking 30% instead of 55%.
+        if (damageEvent.getSource().getEntity() instanceof net.minecraft.world.entity.LivingEntity attacker
+                && com.onepunchcrafts.minecraft.MinecraftDamageAdapter.activeStrike(attacker, target) != null)
+            return;
         if (damageEvent.getSource().getEntity() instanceof ServerPlayer attacker
                 && HelpUtility.getSkillData(attacker).getPowerState().powerSetId().equals(SaitamaContent.POWER_SET))
             return;
 
         float amount = damageEvent.getAmount();
-        // Serious Punch territory — nothing in Boros' arsenal stops it (canon).
-        if (amount >= SERIOUS_DAMAGE_THRESHOLD) return;
+        // Only Serious blows (and commands or the void) pass whole, however big a blow is.
+        if (damageEvent.getSource().is(net.minecraft.tags.DamageTypeTags.BYPASSES_INVULNERABILITY)) return;
 
-        // Tuned so a plain Normal Punch (10M) kills in ~20-30 hits per form.
-        float taken = switch (currentForm) {
-            case 0 -> 0.55f; // Armored: the armor soaks part of the blow
-            case 1 -> 0.75f; // Released: armor gone, raw vitality only
-            case 2 -> 0.65f; // Meteoric Burst: life force flooding the body
-            default -> 0.75f;
-        };
+        // The share each form takes and the per-blow cap (BorosDamageRules); his energy covers the rest.
+        float taken = (float) com.onepunchcrafts.runtime.combat.BorosDamageRules.taken(currentForm);
         float cap = MAX_HEALTH * MAX_DAMAGE_FRACTION_PER_HIT;
         damageEvent.setAmount(Math.min(amount * taken, cap));
     }

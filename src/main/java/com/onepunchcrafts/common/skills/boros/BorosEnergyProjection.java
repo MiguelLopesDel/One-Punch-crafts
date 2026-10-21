@@ -108,7 +108,7 @@ public class BorosEnergyProjection implements Skill {
                     if (entity instanceof LivingEntity living && hitEntityIds.add(entity.getId())) {
                         // Dano = 10x o dano do soco (Atributo de Ataque)
                         double baseAttack = player.getAttributeValue(Attributes.ATTACK_DAMAGE);
-                        float damage = (float) (baseAttack * 10.0);
+                        float damage = (float) (baseAttack * com.onepunchcrafts.runtime.combat.BorosDamageRules.PLAYER_PROJECTION);
                         
                         living.hurt(serverLevel.damageSources().playerAttack(player), damage);
                         // Empurrão escala com poder

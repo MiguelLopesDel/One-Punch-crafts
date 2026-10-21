@@ -27,6 +27,7 @@ public final class BorosNpcModel extends EntityModel<BorosEntity> {
     private final List<List<Part>> forms=new ArrayList<>();
     private Map<Bone,BorosNpcPose.Angles> pose=BorosNpcPose.sample(com.onepunchcrafts.runtime.combat.BorosNpcRules.Action.IDLE,0,0,0,0,0);
     private BorosEntity owner;
+    private float tearAge=-1;
     private static final ResourceLocation WHITE=new ResourceLocation("minecraft","textures/block/white_concrete.png");
     public BorosNpcModel() {
         for(int form=0;form<3;form++) {
@@ -43,8 +44,26 @@ public final class BorosNpcModel extends EntityModel<BorosEntity> {
     }
     @Override public void setupAnim(BorosEntity entity,float walk,float amount,float age,float headYaw,float headPitch) {
         owner=entity;float partial=Math.max(0,Math.min(1,age-entity.tickCount));
+        tearAge=entity.tearAge(partial);
+        float weight=BorosNpcTear.poseWeight(tearAge);
+        if(weight<1) {
+            var eased=new java.util.EnumMap<Bone,BorosNpcPose.Angles>(Bone.class);
+            pose.forEach((bone,a)->eased.put(bone,new BorosNpcPose.Angles(a.x()*weight,a.y()*weight,a.z()*weight)));
+            pose=eased;
+        }
         pose=BorosNpcPose.sample(entity.action(),entity.actionAge(partial),entity.form(),
                 (float)entity.getDeltaMovement().length(),age,headPitch);
+    }
+    /** Torn apart and re-forming: moves the piece resting at `center`; false while it is gone. */
+    private boolean tear(PoseStack stack,BorosNpcGeometry.Point center,int index) {
+        if(!BorosNpcTear.active(tearAge))return true;
+        var t=BorosNpcTear.at(tearAge,center,index);
+        if(!t.visible())return false;
+        stack.translate((center.x()+t.dx())/16,(center.y()+t.dy())/16,(center.z()+t.dz())/16);
+        stack.mulPose(Axis.XP.rotationDegrees(t.spinX()));stack.mulPose(Axis.ZP.rotationDegrees(t.spinZ()));
+        stack.scale(t.scale(),t.scale(),t.scale());
+        stack.translate(-center.x()/16,-center.y()/16,-center.z()/16);
+        return true;
     }
     private void angles(PoseStack stack,BorosNpcPose.Angles angles) {
         stack.mulPose(Axis.ZP.rotationDegrees(angles.z()));
@@ -68,31 +87,51 @@ public final class BorosNpcModel extends EntityModel<BorosEntity> {
         stack.translate(pivot.x()/16,pivot.y()/16,pivot.z()/16);angles(stack,pose.get(bone));
     }
     @Override public void renderToBuffer(PoseStack stack,VertexConsumer vertices,int light,int overlay,float red,float green,float blue,float alpha) {
-        int form=owner==null?0:owner.form();
-        for(Part part:forms.get(form))if(part.box.material()==BorosNpcGeometry.Material.SKIN) {
-            stack.pushPose();bone(stack,part.box.bone());part.mesh.render(stack,vertices,light,overlay,red,green,blue,alpha);stack.popPose();
+        int form=owner==null?0:owner.form();List<Part> parts=forms.get(form);
+        for(int i=0;i<parts.size();i++) {
+            Part part=parts.get(i);if(part.box.material()!=BorosNpcGeometry.Material.SKIN)continue;
+            stack.pushPose();
+            if(tear(stack,BorosNpcTear.center(part.box),i)) {
+                bone(stack,part.box.bone());part.mesh.render(stack,vertices,light,overlay,red,green,blue,alpha);
+            }
+            stack.popPose();
         }
     }
     public void details(PoseStack stack,MultiBufferSource buffers,int light,int overlay) {
         if(owner==null)return;
         int form=owner.form();VertexConsumer vertices=buffers.getBuffer(RenderType.entityCutoutNoCull(WHITE));
-        for(Part part:forms.get(form))if(part.box.material()!=BorosNpcGeometry.Material.SKIN) {
-            stack.pushPose();bone(stack,part.box.bone());
+        List<Part> parts=forms.get(form);
+        for(int i=0;i<parts.size();i++) {
+            Part part=parts.get(i);if(part.box.material()==BorosNpcGeometry.Material.SKIN)continue;
+            stack.pushPose();
+            if(!tear(stack,BorosNpcTear.center(part.box),i)){stack.popPose();continue;}
+            bone(stack,part.box.bone());
             if(part.box.material()==BorosNpcGeometry.Material.CAPE && part.box.z()>0)
                 stack.mulPose(Axis.XP.rotationDegrees(-5-(float)Math.sin(owner.tickCount*.13+part.box.y()*.2)*3));
             float[] color=BorosNpcGeometry.color(part.box.material(),form);
             part.mesh.render(stack,vertices,light,overlay,color[0],color[1],color[2],1);stack.popPose();
         }
+        float eyeScale=BorosNpcTear.eyeScale(tearAge);var eyeCenter=BorosNpcTear.EYE;
         for(var eye:BorosNpcGeometry.eyes()) {
-            stack.pushPose();bone(stack,Bone.HEAD);float[] color=BorosNpcGeometry.color(eye.material(),form);
+            stack.pushPose();
+            if(eyeScale!=1) {
+                // The eye he re-forms from stays put, swelling and glowing while the body is gone.
+                stack.translate(eyeCenter.x()/16,eyeCenter.y()/16,eyeCenter.z()/16);stack.scale(eyeScale,eyeScale,eyeScale);
+                stack.translate(-eyeCenter.x()/16,-eyeCenter.y()/16,-eyeCenter.z()/16);
+            }
+            bone(stack,Bone.HEAD);float[] color=BorosNpcGeometry.color(eye.material(),form);
             for(var face:BorosNpcGeometry.faces(eye)) for(var point:face)
                 vertices.vertex(stack.last().pose(),point.x()/16,point.y()/16,point.z()/16)
                         .color(color[0],color[1],color[2],1).uv(.5f,.5f).overlayCoords(overlay).uv2(0xF000F0)
                         .normal(stack.last().normal(),0,0,-1).endVertex();
             stack.popPose();
         }
-        for(var spike:BorosNpcGeometry.spikes(form)) {
-            stack.pushPose();bone(stack,spike.bone());float[] color=BorosNpcGeometry.color(spike.material(),form);
+        var spikes=BorosNpcGeometry.spikes(form);
+        for(int k=0;k<spikes.size();k++) {
+            var spike=spikes.get(k);
+            stack.pushPose();
+            if(!tear(stack,BorosNpcTear.center(spike),parts.size()+k)){stack.popPose();continue;}
+            bone(stack,spike.bone());float[] color=BorosNpcGeometry.color(spike.material(),form);
             for(var face:BorosNpcGeometry.faces(spike)) {
                 Vector3f a=new Vector3f(face[1].x()-face[0].x(),face[1].y()-face[0].y(),face[1].z()-face[0].z());
                 Vector3f b=new Vector3f(face[2].x()-face[0].x(),face[2].y()-face[0].y(),face[2].z()-face[0].z());

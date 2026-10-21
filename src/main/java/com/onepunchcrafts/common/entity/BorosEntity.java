@@ -10,6 +10,7 @@ import com.onepunchcrafts.minecraft.MinecraftDamageAdapter;
 import com.onepunchcrafts.runtime.combat.BorosMitigationInterceptor;
 import com.onepunchcrafts.runtime.combat.BorosNpcRules;
 import com.onepunchcrafts.runtime.combat.BorosNpcBrain;
+import com.onepunchcrafts.runtime.combat.BorosRegeneration;
 import com.onepunchcrafts.runtime.combat.BorosNpcRules.Action;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -44,6 +45,8 @@ public final class BorosEntity extends Monster {
     private static final EntityDataAccessor<Boolean> FLYING=SynchedEntityData.defineId(BorosEntity.class,EntityDataSerializers.BOOLEAN);
     private static final EntityDataAccessor<Float> ENERGY=SynchedEntityData.defineId(BorosEntity.class,EntityDataSerializers.FLOAT);
     private static final EntityDataAccessor<Integer> IMPACT_TARGET=SynchedEntityData.defineId(BorosEntity.class,EntityDataSerializers.INT);
+    /** Game time he was last torn apart; clients play the burst and re-forming from it. */
+    private static final EntityDataAccessor<Long> TORN_AT=SynchedEntityData.defineId(BorosEntity.class,EntityDataSerializers.LONG);
     private final BorosConfig energyRules=new BorosConfig();
     private final ServerBossEvent boss=new ServerBossEvent(Component.translatable("entity.onepunchcrafts.boros"),
             BossEvent.BossBarColor.PURPLE,BossEvent.BossBarOverlay.PROGRESS);
@@ -74,10 +77,89 @@ public final class BorosEntity extends Monster {
     private long lastSeenTick=Long.MIN_VALUE;
     private float armorDamage;
     private int combatTicks,exchanges,idleTicks,decision;
+    /**
+     * Patience with weak opponents (mobs, powerless players): armored Boros stays calm while this is
+     * below his own threshold of two to four minutes of fighting them, then is irritated and hunts them
+     * down. A minute without any opponent calms him again.
+     */
+    private int weakCombatTicks;
+    private boolean irritated;
+    private static final int CALM_AFTER_IDLE=1200;
+    private int irritationThreshold(){return 2400+(int)Math.floorMod(getUUID().getLeastSignificantBits(),2401L);}
     private boolean ultimateUsed;
+    private int rebuildTicks;
+    private com.onepunchcrafts.compat.encounter.EncounterOrders orders=com.onepunchcrafts.compat.encounter.EncounterOrders.FIGHT;
+    /** Bosses a playbook told him to leave alone, until the given game time. */
+    private final java.util.Map<java.util.UUID,Long> ignoredUntil=new java.util.HashMap<>();
+    private static final int IGNORE_TICKS=600;
+    private int nextSideStrike,nextPoke;
+    private static final int POKE_INTERVAL=100;
+    /** His memory of each boss fight (what he said, when it began), for the encounter playbooks. */
+    private final java.util.Map<java.util.UUID,com.onepunchcrafts.compat.encounter.EncounterMemory> encounters=
+            new java.util.LinkedHashMap<>(){@Override protected boolean removeEldestEntry(java.util.Map.Entry<java.util.UUID,com.onepunchcrafts.compat.encounter.EncounterMemory> e){return size()>8;}};
+    private com.onepunchcrafts.compat.encounter.EncounterMemory encounter(LivingEntity boss) {
+        return encounters.computeIfAbsent(boss.getUUID(),id->new com.onepunchcrafts.compat.encounter.EncounterMemory(id,level().getGameTime()));
+    }
+    /** Players this close hear him, each in their own language. */
+    private static final double SPEECH_RANGE=128;
+    private void say(String key) {
+        var line=Component.translatable("chat.onepunchcrafts.npc_says",getDisplayName(),Component.translatable(key));
+        for(ServerPlayer player:((ServerLevel)level()).players())
+            if(!(player instanceof com.onepunchcrafts.compat.encounter.EncounterDecoy) && player.distanceToSqr(this)<=SPEECH_RANGE*SPEECH_RANGE)
+                player.sendSystemMessage(line);
+    }
+    private static final int LATCH_TICKS=60,LATCH_COOLDOWN=240;
+    private static final double LATCH_RANGE=24;
+    private long latchUntil,nextLatch;
+    /** Clinging to a big flier's nearest part and pummelling it with his rush; thrown clear at the end. */
+    private void latch(LivingEntity boss) {
+        long tick=level().getGameTime();
+        net.minecraft.world.entity.Entity hold=boss;double best=Double.MAX_VALUE;
+        if(boss.isMultipartEntity() && boss.getParts()!=null)
+            for(var part:boss.getParts()){double d=part.distanceToSqr(this);if(d<best){best=d;hold=part;}}
+        Vec3 grip=hold.getBoundingBox().getCenter();
+        Vec3 side=position().subtract(grip).multiply(1,0,1);
+        side=side.lengthSqr()<1e-4?new Vec3(1,0,0):side.normalize();
+        Vec3 spot=grip.add(side.scale(hold.getBbWidth()*.5+.8)).subtract(0,getBbHeight()*.5,0);
+        entityData.set(FLYING,true);setNoGravity(true);fallDistance=0;
+        Vec3 to=spot.subtract(position());
+        if(to.length()<4) {
+            // Holding on: he goes wherever the part goes, however the boss moves it.
+            setPos(spot.x,spot.y,spot.z);setDeltaMovement(boss.getDeltaMovement());to=Vec3.ZERO;
+        } else setDeltaMovement(to.normalize().scale(Math.min(3.5,to.length()*.5)));
+        Vec3 look=grip.subtract(getEyePosition());
+        float yaw=(float)(Mth.atan2(look.z,look.x)*(180/Math.PI))-90;setYRot(yaw);yHeadRot=yaw;yBodyRot=yaw;
+        if(action()!=Action.RUSH || actionAge(0)>=Action.RUSH.duration)setAction(Action.RUSH);
+        int age=(int)actionAge(0);
+        if(to.length()<3 && Action.RUSH.hits(age)) {
+            BorosNpcCombat.strikeVfx(this,boss,com.onepunchcrafts.runtime.combat.BorosStrikeMesh.style(Action.RUSH,age,false));
+            com.onepunchcrafts.minecraft.BorosNpcAudio.punch(this,grip,age==18);
+            BorosNpcCombat.hit(this,boss,"latch_"+age,age==18?com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_KICK
+                    :com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_JAB,false);
+        }
+        if(tick+1>=latchUntil) {
+            latchUntil=0;setAction(Action.IDLE);
+            setDeltaMovement(side.scale(1.6).add(0,.7,0));
+        }
+    }
+    /** Draws the attacks of a boss that only fights players (EncounterDecoy), while its playbook asks for it. */
+    private com.onepunchcrafts.compat.encounter.EncounterDecoy decoy;
+    private void keepDecoy() {
+        boolean wanted=isAlive() && getTarget()!=null && getTarget().isAlive() && orders.provoke();
+        if(decoy!=null && (!wanted || !decoy.usable())){decoy.discard();decoy=null;}
+        if(wanted && decoy==null)decoy=com.onepunchcrafts.compat.encounter.EncounterDecoy.spawn(this);
+        if(decoy!=null)decoy.follow();
+    }
+    private boolean ultimateApproved,fleeAfterTear,meteoricApproved;
+    /** Measures the exchange with his opponent, to know when to resort to Meteoric Burst. */
+    private final com.onepunchcrafts.runtime.combat.BorosMeteoricDecision meteoric=new com.onepunchcrafts.runtime.combat.BorosMeteoricDecision();
+    /** Damage one of his blows took off his opponent. */
+    public void dealt(double amount){meteoric.dealt(level().getGameTime(),amount);}
+    private final com.onepunchcrafts.runtime.combat.BorosUltimateDecision ultimate=new com.onepunchcrafts.runtime.combat.BorosUltimateDecision();
+    private final com.onepunchcrafts.runtime.combat.BorosBarrageSense barrage=new com.onepunchcrafts.runtime.combat.BorosBarrageSense();
     private long lastRegen=Long.MIN_VALUE/2,exhaustedUntil,lastDamage=Long.MIN_VALUE/2;
     private long castEpoch;
-    private Vec3 lockedAim=new Vec3(0,0,1),castPosition=Vec3.ZERO;
+    private Vec3 lockedAim=new Vec3(0,0,1);
 
     public BorosEntity(EntityType<? extends Monster> type,Level level) {
         super(type,level);brain=newBrain();xpReward=250;setPersistenceRequired();setMaxUpStep(1.6f);
@@ -87,13 +169,14 @@ public final class BorosEntity extends Monster {
     }
     public static AttributeSupplier.Builder attributes() {
         return Monster.createMonsterAttributes().add(Attributes.MAX_HEALTH,BorosNpcRules.HEALTH)
-                .add(Attributes.ATTACK_DAMAGE,100_000).add(Attributes.MOVEMENT_SPEED,.32)
+                .add(Attributes.ATTACK_DAMAGE,com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_ATTACK).add(Attributes.MOVEMENT_SPEED,.32)
                 .add(Attributes.FOLLOW_RANGE,256).add(Attributes.KNOCKBACK_RESISTANCE,.55)
                 .add(Attributes.ATTACK_KNOCKBACK,1);
     }
     @Override protected void defineSynchedData() {
         super.defineSynchedData();entityData.define(FORM,0);entityData.define(ACTION,Action.IDLE.ordinal());
         entityData.define(ACTION_AT,0L);entityData.define(FLYING,false);entityData.define(ENERGY,BorosNpcRules.ENERGY);entityData.define(IMPACT_TARGET,-1);
+        entityData.define(TORN_AT,Long.MIN_VALUE/2);
     }
     @Override protected void registerGoals() { }
     private final com.onepunchcrafts.runtime.combat.BorosGrappleEscape grappleEscape=new com.onepunchcrafts.runtime.combat.BorosGrappleEscape();
@@ -110,6 +193,8 @@ public final class BorosEntity extends Monster {
     public int impactTarget(){return entityData.get(IMPACT_TARGET);}
     public int form() { return entityData.get(FORM); }
     public Action action() { return Action.values()[Mth.clamp(entityData.get(ACTION),0,Action.values().length-1)]; }
+    /** Ticks since he was torn apart (negative before any tear); the rebuild animation runs while it is short. */
+    public float tearAge(float partial) { return (float)(level().getGameTime()-entityData.get(TORN_AT))+partial; }
     public float actionAge(float partial) { return (float)(level().getGameTime()-entityData.get(ACTION_AT))+partial; }
     public boolean flying() { return entityData.get(FLYING); }
     public float energy() { return entityData.get(ENERGY); }
@@ -123,6 +208,8 @@ public final class BorosEntity extends Monster {
     @Override public void tick() {
         super.tick();
         if(!level().isClientSide && carried==null && isVehicle())ejectPassengers();
+        // Something that must not be carried (a dragon) is let go at once.
+        if(!level().isClientSide && carried!=null && !com.onepunchcrafts.compat.encounter.EncounterPlaybooks.carriable(carried))releaseCarry(false);
         if(!level().isClientSide && carried!=null && com.onepunchcrafts.runtime.combat.BorosNpcGrappleRules.release(isAlive(),restrained(),action()==Action.GRAB_DRIVE,
                 carried.isAlive(),carried.getVehicle()==this,carried.level()==level()))releaseCarry(false);
         if(level().isClientSide || !isAlive()) return;
@@ -131,9 +218,9 @@ public final class BorosEntity extends Monster {
         long now=level().getGameTime();
         if(restrained()) {
             if(action()!=Action.IDLE) cancelAction();
-            entityData.set(FLYING,false);setNoGravity(false);
+            boolean hold=overVoid();
+            entityData.set(FLYING,hold);setNoGravity(hold);
         }
-        if(action()==Action.CSRC && distanceToSqr(castPosition)>16)cancelAction();
         boss.setProgress(Mth.clamp(getHealth()/getMaxHealth(),0,1));
         if(!restrained()) {
             if(now>=exhaustedUntil && action()!=Action.CSRC) {
@@ -141,34 +228,229 @@ public final class BorosEntity extends Monster {
                     energy(energy()-BorosConfig.METEORIC_BURST_TICK_COST);
                     if(energy()<=0){setForm(1);cancelAction();}
                 } else energy(energy()+energyRules.getRegenerationRate(energy()));
-                if(form()>0 && flying())energy(energy()-BorosConfig.FLIGHT_COST);
-                if(getHealth()<getMaxHealth())heal(getMaxHealth()/(form()==2?1200:form()==1?4800:12000));
+                if(getHealth()<getMaxHealth())regenerate(getMaxHealth()/com.onepunchcrafts.runtime.combat.BorosDamageRules.npcRegenDivisor(form()));
             }
         }
+        if(rebuildTicks>0)rebuildStep();
+        keepDecoy();
+        guardAgainstVoid();
+    }
+    /** Regrows up to `wanted` health, paid with energy; returns what was regrown. */
+    private float regenerate(float wanted) {
+        float healed=(float)BorosRegeneration.affordable(Math.min(wanted,getMaxHealth()-getHealth()),energy());
+        if(healed<=0)return 0;
+        energy((float)(energy()-BorosRegeneration.cost(healed)));heal(healed);
+        ultimate.regrew(level().getGameTime(),BorosRegeneration.cost(healed));
+        return healed;
+    }
+    /** Torn apart: he re-forms from the eye within a second, as long as the energy lasts. */
+    private void rebuildStep() {
+        rebuildTicks--;
+        float regrown=regenerate(getMaxHealth()/BorosRegeneration.REBUILD_TICKS);
+        // Energy streams into the eye he re-forms from.
+        var server=(ServerLevel)level();Vec3 eye=position().add(0,getBbHeight()*.86,0).add(getLookAngle().scale(.35));
+        for(int i=0;i<8;i++) {
+            Vec3 from=new Vec3(random.nextGaussian(),random.nextGaussian()*.8,random.nextGaussian()).normalize().scale(1.4+random.nextDouble());
+            server.sendParticles(net.minecraft.core.particles.ParticleTypes.ELECTRIC_SPARK,eye.x+from.x,eye.y+from.y,eye.z+from.z,
+                    0,-from.x,-from.y,-from.z,.22);
+        }
+        if(rebuildTicks>0 && regrown>0)return;
+        rebuildTicks=0;
+    }
+    public boolean rebuilding(){return rebuildTicks>0;}
+    /** Where he last stood on solid ground, to come back to if he ever nears the bottom of the world. */
+    private Vec3 lastSafe;
+    private boolean overVoidCache;
+    private int overVoidCheckedAt=-100;
+    /**
+     * Nothing solid under him all the way down to the bottom of the world (the void), however high he is. An unloaded
+     * column counts as ground: unknown is not void. Checked every 5 ticks.
+     */
+    private boolean overVoid() {
+        if(tickCount-overVoidCheckedAt<5)return overVoidCache;
+        overVoidCheckedAt=tickCount;
+        int x=getBlockX(),z=getBlockZ(),floor=level().getMinBuildHeight();
+        if(!level().hasChunk(x>>4,z>>4))return overVoidCache=false;
+        // The column's surface: if it is below him, there is ground under him.
+        int surface=level().getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING_NO_LEAVES,x,z);
+        if(surface<=floor)return overVoidCache=true;
+        int from=Math.min(getBlockY(),level().getMaxBuildHeight()-1);
+        if(surface<=from)return overVoidCache=false;
+        // Blocks above him (under an island): look below him.
+        var cursor=new net.minecraft.core.BlockPos.MutableBlockPos(x,from,z);
+        for(int y=from;y>=floor;y--) {
+            cursor.setY(y);
+            if(!level().getBlockState(cursor).getCollisionShape(level(),cursor).isEmpty())return overVoidCache=false;
+        }
+        return overVoidCache=true;
+    }
+    /**
+     * Never into the void. Falling over nothing, he holds himself up; near the bottom of the world he is pushed back up
+     * however he got there (his own flight included); past it, he returns to the last place with ground under him.
+     */
+    private void guardAgainstVoid() {
+        double floor=level().getMinBuildHeight();
+        if(onGround() || getY()>floor+16 && getY()<level().getMaxBuildHeight() && !overVoid())lastSafe=position();
+        if(getY()<floor-8) {
+            Vec3 safe=lastSafe!=null?lastSafe:new Vec3(getX(),floor+64,getZ());
+            cancelAction();teleportTo(safe.x,safe.y+1,safe.z);setDeltaMovement(Vec3.ZERO);fallDistance=0;return;
+        }
+        if(getY()<floor+16) {
+            entityData.set(FLYING,true);setNoGravity(true);fallDistance=0;
+            Vec3 motion=getDeltaMovement();setDeltaMovement(motion.x*.5,Math.max(motion.y,.9),motion.z*.5);
+            return;
+        }
+        if(!flying() && !isNoGravity() && getDeltaMovement().y<-.2 && overVoid()) {
+            entityData.set(FLYING,true);setNoGravity(true);fallDistance=0;
+            setDeltaMovement(getDeltaMovement().multiply(.4,0,.4).add(0,.6,0));
+        }
+    }
+    private boolean ignored(LivingEntity creature) {
+        Long until=ignoredUntil.get(creature.getUUID());
+        if(until==null)return false;
+        if(level().getGameTime()<until)return true;
+        ignoredUntil.remove(creature.getUUID());return false;
+    }
+    /**
+     * A playbook's side task: fly to what must be broken first (a boss's crystal) and smash it, or wait where
+     * the playbook says until there is something to break.
+     */
+    private void sideTask() {
+        var strike=orders.strike();
+        // A place to stand is reached with his feet (some bosses only fight what is level with them); a thing to
+        // break, with his body.
+        boolean stand=orders.standAt()!=null;
+        Vec3 goal=stand?orders.standAt():strike.position().add(0,strike.getBbHeight()*.5,0);
+        if(action()!=Action.IDLE && action()!=Action.CROSS)cancelAction();
+        if(action()==Action.CROSS && actionAge(0)>=Action.CROSS.duration)setAction(Action.IDLE);
+        Vec3 to=goal.subtract(stand?position():position().add(0,getBbHeight()*.5,0));double distance=to.length();
+        boolean arrived=distance<(stand?1.2:2.5);
+        entityData.set(FLYING,true);setNoGravity(true);fallDistance=0;
+        double speed=form()==2?3:form()==1?1.6:1;
+        Vec3 motion=arrived?Vec3.ZERO:to.normalize().scale(Math.min(speed,distance*.5));
+        setDeltaMovement(BorosNpcTerrain.prepare(this,motion));
+        // Facing where he goes, and once there, whom he fights.
+        net.minecraft.world.entity.Entity faced=strike!=null?strike:getTarget();
+        Vec3 look=arrived && faced!=null?faced.position().subtract(position()):to;
+        if(look.horizontalDistanceSqr()>1e-6) {
+            float yaw=(float)(Mth.atan2(look.z,look.x)*(180/Math.PI))-90;
+            setYRot(yaw);yHeadRot=yaw;yBodyRot=yaw;
+        }
+        double reach=strike==null?Double.MAX_VALUE:strike.getBoundingBox().getCenter().distanceTo(position().add(0,getBbHeight()*.5,0));
+        // Within eight blocks his blow carries (a crystal behind its cage still feels the shockwave). From a
+        // place to stand, only once he is there (a blow from the wrong side may not count).
+        // Drawing a boss's attacks from afar: an energy shot at it every few seconds while he waits.
+        var poke=orders.poke();
+        if(poke instanceof LivingEntity provoked && arrived && tickCount>=nextPoke && BorosNpcCombat.visible(this,provoked)) {
+            nextPoke=tickCount+POKE_INTERVAL;
+            Vec3 at=provoked.getBoundingBox().getCenter();
+            ((ServerLevel)level()).sendParticles(net.minecraft.core.particles.ParticleTypes.ELECTRIC_SPARK,at.x,at.y,at.z,30,1,1,1,.4);
+            level().playSound(null,blockPosition(),SoundEvents.WARDEN_SONIC_BOOM,SoundSource.HOSTILE,.8f,1.6f);
+            BorosNpcCombat.hit(this,provoked,"poke",com.onepunchcrafts.runtime.combat.BorosDamageRules.PLAYER_PROJECTION,true);
+        }
+        if(strike!=null && reach<8 && (!stand || arrived) && tickCount>=nextSideStrike) {
+            setAction(Action.CROSS);nextSideStrike=tickCount+Action.CROSS.duration+2;
+            strike.hurt(damageSources().mobAttack(this),(float)(getAttributeValue(Attributes.ATTACK_DAMAGE)*com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_CROSS));
+            level().playSound(null,blockPosition(),SoundEvents.PLAYER_ATTACK_STRONG,SoundSource.HOSTILE,1.2f,.6f);
+        }
+    }
+    /** The strongest in sight within RADIUS, or a strong one he senses (BorosRivalry.sensed) without sight. */
+    private LivingEntity strongestRival() {
+        double radius=com.onepunchcrafts.runtime.combat.BorosRivalry.RADIUS;
+        return ((ServerLevel)level()).getEntitiesOfClass(LivingEntity.class,getBoundingBox().inflate(
+                                com.onepunchcrafts.runtime.combat.BorosRivalry.SENSE_RADIUS,com.onepunchcrafts.runtime.combat.BorosRivalry.SENSE_HEIGHT,
+                                com.onepunchcrafts.runtime.combat.BorosRivalry.SENSE_RADIUS),
+                        p->BorosNpcCombat.huntTarget(this,p) && !ignored(p)
+                                && com.onepunchcrafts.runtime.combat.BorosRivalry.sensed(p.getX()-getX(),p.getY()-getY(),p.getZ()-getZ()))
+                .stream().sorted(java.util.Comparator.comparingDouble((LivingEntity p)->BorosNpcCombat.power(p)).reversed()
+                        .thenComparingDouble(this::distanceToSqr))
+                .filter(p->BorosNpcCombat.strong(p) || distanceToSqr(p)<=radius*radius)
+                .limit(24).filter(p->BorosNpcCombat.strong(p) || BorosNpcCombat.visible(this,p)).findFirst().orElse(null);
+    }
+    /** Retreating, sidestepping or about to flee a tear: his energy propulsion carries him out of a barrage's hold. */
+    public boolean breakingAway() {
+        Action action=action();
+        return fleeAfterTear || action==Action.BACKSTEP || action==Action.SIDESTEP;
+    }
+    /**
+     * Blows that end him for good: Serious ones and the Collapsing Star Roaring Cannon disintegrate every
+     * cell (and commands or the void are never resisted). Anything else he can regrow from.
+     */
+    private boolean definitive(DamageSource source) {
+        if(source.is(DamageTypeTags.BYPASSES_INVULNERABILITY) || source.is(com.onepunchcrafts.common.damage.DamagesRegistry.CSRC))return true;
+        var strike=source.getEntity() instanceof LivingEntity attacker?MinecraftDamageAdapter.activeStrike(attacker,this):null;
+        return strike!=null && strike.tier()==com.onepunchcrafts.api.combat.DamageTier.SERIOUS;
     }
     @Override protected void customServerAiStep() {
+        finishCast();
         if(restrained())return;
         LivingEntity target=getTarget();
-        if(target!=null && (!BorosNpcCombat.opponent(this,target) || target.level()!=level() || distanceToSqr(target)>256*256)) {
+        if(target!=null && (!BorosNpcCombat.opponent(this,target) || target.level()!=level() || !com.onepunchcrafts.runtime.combat.BorosRivalry.held(
+                target.getX()-getX(),target.getY()-getY(),target.getZ()-getZ()))) {
             setTarget(null);target=null;
         }
-        if(target==null && tickCount%10==0) {
-            target=((ServerLevel)level()).getEntitiesOfClass(LivingEntity.class,getBoundingBox().inflate(48),p->BorosNpcCombat.huntTarget(this,p))
-                    .stream().sorted(java.util.Comparator.comparingDouble(this::distanceToSqr)).limit(24)
-                    .filter(p->BorosNpcCombat.visible(this,p)).findFirst().orElse(null);
-            setTarget(target);
+        // He goes for the strongest opponent in reach, and leaves his current one only for a clearly stronger one.
+        if(target==null && tickCount%10==0 || target!=null && tickCount%20==0) {
+            LivingEntity rival=strongestRival();
+            if(rival!=null && (target==null || rival!=target && com.onepunchcrafts.runtime.combat.BorosRivalry.prefer(
+                    BorosNpcCombat.power(rival),BorosNpcCombat.power(target)))) {
+                target=rival;setTarget(rival);
+            }
         }
+        // Bosses of other mods: their playbook says how to fight them by their own rules.
+        if(target==null)orders=com.onepunchcrafts.compat.encounter.EncounterOrders.FIGHT;
+        else if(tickCount%5==0) {
+            orders=com.onepunchcrafts.compat.encounter.EncounterPlaybooks.orders(this,target,encounter(target));
+            if(orders.speech()!=null)say(orders.speech());
+        }
+        if(target!=null && orders.disengage()) {
+            ignoredUntil.put(target.getUUID(),level().getGameTime()+IGNORE_TICKS);
+            orders=com.onepunchcrafts.compat.encounter.EncounterOrders.FIGHT;setTarget(null);target=null;
+        }
+        // Losing his armor comes first, whatever a playbook has him doing, and a transformation plays out in full.
+        if(target!=null && form()==0 && action()!=Action.RELEASE && (armorDamage>getMaxHealth()*BorosNpcRules.ARMOR_LOSS_SHARE
+                || BorosNpcRules.releaseArmor(getHealth(),getMaxHealth()))) {
+            cancelAction();begin(Action.RELEASE,target);
+        }
+        boolean transforming=action()==Action.RELEASE || action()==Action.METEORIC_BURST;
+        if(target!=null && orders.sideTask(target) && !casting() && !transforming) {
+            latchUntil=0;sideTask();
+            return;
+        }
+        // A big flier he would otherwise only chase: now and then he grabs on and pummels it.
+        if(target!=null && orders.grapple() && !casting() && !transforming) {
+            long tick=level().getGameTime();
+            if(latchUntil>tick){latch(target);return;}
+            if(tick>=nextLatch && distanceTo(target)<LATCH_RANGE && action()!=Action.RELEASE && action()!=Action.METEORIC_BURST) {
+                latchUntil=tick+LATCH_TICKS;nextLatch=tick+LATCH_COOLDOWN;cancelAction();setAction(Action.RUSH);
+                latch(target);return;
+            }
+        } else latchUntil=0;
         if(target==null) {
             if(++idleTicks>200){combatTicks=0;exchanges=0;ultimateUsed=false;}
+            if(idleTicks>CALM_AFTER_IDLE){irritated=false;weakCombatTicks=0;}
             if(action()!=Action.IDLE)cancelAction();
+            if(!onGround() && overVoid()) {
+                // Over the void with nothing to fight: he flies back over solid ground instead of dropping.
+                entityData.set(FLYING,true);setNoGravity(true);fallDistance=0;
+                Vec3 to=lastSafe==null?Vec3.ZERO:lastSafe.subtract(position());
+                setDeltaMovement(to.lengthSqr()<1?Vec3.ZERO:to.normalize().scale(Math.min(1.2,to.length()*.3)));
+                return;
+            }
+            // Ground below: he comes down and lands.
             entityData.set(FLYING,false);setNoGravity(false);
             setDeltaMovement(getDeltaMovement().multiply(.5,1,.5));
             return;
         }
         if(!target.getUUID().equals(observedTarget)) {
-            observedTarget=target.getUUID();brain=newBrain();sightAge=0;unseenTicks=0;
+            observedTarget=target.getUUID();brain=newBrain();sightAge=0;unseenTicks=0;meteoric.reset();
             lastSeen=target.position();lastSeenTick=Long.MIN_VALUE;
         }
+        // a strong opponent keeps the released forms relentless; weak ones wear the armored form's patience
+        boolean strongOpponent=BorosNpcCombat.strong(target);
+        if(!strongOpponent && ++weakCombatTicks>=irritationThreshold())irritated=true;
+        brain.relentless(strongOpponent);
+        brain.irritated(irritated && !strongOpponent);
         if(carried==target && target.getVehicle()==this)targetVisible=true;
         else if(sightAge--<=0) { targetVisible=BorosNpcCombat.visible(this,target);sightAge=3; }
         if(tickCount%4==0)brain.observeProjectile(BorosNpcCombat.incomingProjectile(this));
@@ -201,8 +483,41 @@ public final class BorosEntity extends Monster {
         if(form()==0 && action()==Action.TAUNT && (!targetVisible || !BorosNpcRules.canTaunt(distanceTo(target)))) {
             cancelAction();begin(targetVisible?Action.STANDOFF:Action.ORBIT,target);
         }
-        if(action()!=Action.CSRC && getHealth()/getMaxHealth()<.10 && brain.wantsUltimate(situation(target))) {
-            cancelAction();begin(Action.CSRC,target);
+        long tick=level().getGameTime();
+        Action current=action();
+        // Torn apart, he does not wait to re-form where the blows land: he flees while regrowing.
+        if(fleeAfterTear && current!=Action.CSRC && current!=Action.RELEASE && current!=Action.METEORIC_BURST) {
+            fleeAfterTear=false;cancelAction();begin(Action.BACKSTEP,target);current=action();
+        }
+        // Standing in a barrage only burns the energy that regrows him: break contact.
+        if(current!=Action.CSRC && current!=Action.RELEASE && current!=Action.METEORIC_BURST
+                && current!=Action.BACKSTEP && current!=Action.SIDESTEP && barrage.escape(tick,getMaxHealth())) {
+            cancelAction();begin(Action.BACKSTEP,target);
+        }
+        // While the barrage goes on, he stays out of its reach instead of charging back in: away when close,
+        // blasts or circling from a distance.
+        Action now=action();
+        if(barrage.keepingAway(tick) && (now==Action.IDLE || now.melee() || now==Action.DASH || now==Action.INTERCEPT
+                || now==Action.GRAB_DRIVE || now==Action.WATCH || now==Action.TAUNT || now==Action.GUARD)) {
+            double gap=distanceTo(target);
+            Action away=gap<com.onepunchcrafts.runtime.combat.BorosBarrageSense.SAFE_DISTANCE?(random.nextBoolean()?Action.SIDESTEP:Action.BACKSTEP)
+                    :targetVisible && energy()>=BorosConfig.ENERGY_BLAST_COST?Action.ENERGY_BLAST:Action.ORBIT;
+            cancelAction();begin(away,target);
+        }
+        // Meteoric Burst is his trump card, not a whim: against Saitama once his life (body and energy) is down to
+        // the threshold; against anyone else, below it and losing the exchange (BorosMeteoricDecision).
+        if(form()==1 && action()!=Action.METEORIC_BURST && action()!=Action.CSRC && action()!=Action.RELEASE
+                && energy()>=100_000_000f && meteoric.wants(tick,com.onepunchcrafts.util.HelpUtility.isSaitamaServerSide(target),
+                getHealth()+BorosRegeneration.reserve(energy()),target.getHealth())) {
+            cancelAction();meteoricApproved=true;begin(Action.METEORIC_BURST,target);
+        }
+        // The cannon is his last resort: losing, and one more rebuild would leave him unable to fire it. Against
+        // Saitama he holds nothing back, as in the manga: whenever he has the energy for it, he fires.
+        boolean allOut=com.onepunchcrafts.util.HelpUtility.isSaitamaServerSide(target)
+                && energy()>=BorosConfig.CSRC_MIN_ENERGY && action()!=Action.CSRC && targetVisible;
+        if(allOut || form()>0 && !ultimateUsed && action()!=Action.CSRC && action()!=Action.BACKSTEP && barrage.quiet(tick) && targetVisible
+                && ultimate.fire(tick,energy(),BorosConfig.CSRC_MIN_ENERGY,getMaxHealth())) {
+            cancelAction();ultimateApproved=true;begin(Action.CSRC,target);
         }
         Action survival=brain.survivalReaction(situation(target),action());
         if(survival!=Action.IDLE){cancelAction();begin(survival,target);}
@@ -262,11 +577,27 @@ public final class BorosEntity extends Monster {
                 level().getGameTime()-lastRegen<240,ultimateUsed,exchanges,combatTicks,decision+1,previous);
     }
     private void begin(Action action,LivingEntity target) {
+        if(casting())return;
+        // A boss that cannot be carried is grabbed by clinging to it (latch) instead.
+        if(action==Action.GRAB_DRIVE && !com.onepunchcrafts.compat.encounter.EncounterPlaybooks.carriable(target)) {
+            nextLatch=0;action=distanceTo(target)>4?Action.DASH:Action.RUSH;
+        }
         if(action==Action.METEORIC_BURST && energy()<100_000_000f){action=Action.JAB;}
+        // Only the last-resort decision fires the cannon; the brain's own wish for it is overruled.
+        if(action==Action.CSRC && !ultimateApproved)action=targetVisible && energy()>=BorosConfig.ENERGY_BLAST_COST?Action.ENERGY_BLAST:Action.INTERCEPT;
+        ultimateApproved=false;
+        // Likewise Meteoric Burst: only the decision above enters it.
+        if(action==Action.METEORIC_BURST && !meteoricApproved)action=targetVisible && energy()>=BorosConfig.ENERGY_BLAST_COST?Action.ENERGY_BLAST:Action.INTERCEPT;
+        meteoricApproved=false;
         float cost=switch(action){case ENERGY_BLAST->BorosConfig.ENERGY_BLAST_COST;
-            case CHEST_BEAM->BorosConfig.ROARING_CANNON_COST;case REGENERATE->BorosConfig.ACTIVE_REGEN_COST;default->0;};
+            case CHEST_BEAM->BorosConfig.ROARING_CANNON_COST;
+            case REGENERATE->(float)BorosRegeneration.cost(getMaxHealth()*com.onepunchcrafts.runtime.combat.BorosNpcSurvival.REGEN_SHARE);
+            default->0;};
         if(cost>energy() || level().getGameTime()<exhaustedUntil && cost>0)action=Action.DASH;
-        else energy(energy()-cost);
+        else {
+            energy(energy()-cost);
+            if(action==Action.REGENERATE)ultimate.regrew(level().getGameTime(),cost);
+        }
         decision++;setAction(action);brain.started(action);face(target,180);
         Vec3 prediction=target.getBoundingBox().getCenter().add(observedTargetVelocity.scale(3));
         lockedShotTarget=prediction;
@@ -276,10 +607,10 @@ public final class BorosEntity extends Monster {
         if(action==Action.CSRC) {
             if(form()!=2)setForm(2);
             float power=Mth.clamp(energy()/BorosNpcRules.ENERGY,.4f,1);
-            energy(0);ultimateUsed=true;setDeltaMovement(Vec3.ZERO);castPosition=position();
+            energy(0);ultimateUsed=true;setDeltaMovement(Vec3.ZERO);
             long epoch=++castEpoch;
             BorosCollapsingStarCannon.castNpc((ServerLevel)level(),this,power,
-                    ()->isAlive() && !isRemoved() && !restrained() && action()==Action.CSRC && castEpoch==epoch);
+                    ()->isAlive() && !isRemoved() && action()==Action.CSRC && castEpoch==epoch);
         }
         if(form()==0 && (action==Action.DASH || action==Action.SIDESTEP)) {
             level().playSound(null,blockPosition(),SoundEvents.PLAYER_ATTACK_SWEEP,SoundSource.HOSTILE,.8f,.65f);
@@ -296,7 +627,15 @@ public final class BorosEntity extends Monster {
         if(action!=Action.GRAB_DRIVE)releaseCarry(false);
         entityData.set(ACTION,action.ordinal());entityData.set(ACTION_AT,level().getGameTime());
     }
+    /** Once fired, the Collapsing Star Roaring Cannon runs to its end: only his death stops it. */
+    private boolean casting(){return action()==Action.CSRC && isAlive() && !isRemoved();}
+    private void finishCast() {
+        if(action()!=Action.CSRC || actionAge(0)<brain.recoveryEnd(Action.CSRC,form()))return;
+        setForm(1);exhaustedUntil=level().getGameTime()+BorosConfig.EXHAUSTED_COOLDOWN_TICKS;
+        previous=Action.CSRC;setAction(Action.IDLE);
+    }
     private void cancelAction() {
+        if(casting())return;
         pendingContact=Action.IDLE;
         if(action()==Action.CSRC)level().broadcastEntityEvent(this,(byte)68);
         castEpoch++;previous=action();setAction(Action.IDLE);
@@ -331,6 +670,8 @@ public final class BorosEntity extends Monster {
                 to.y+(form()==0?brain.armoredAltitude(action):0));
         boolean burrowing=!targetVisible && action==Action.DASH && to.y< -2.5;
         if(burrowing)flight=true;
+        // Nothing under him (an End island's edge): he flies rather than drop into the void.
+        if(overVoid())flight=true;
         entityData.set(FLYING,flight);setNoGravity(flight);
         var intent=brain.steer(action,age,form(),new BorosNpcBrain.V(to.x,to.y,to.z),
                 new BorosNpcBrain.V(observedTargetVelocity.x,observedTargetVelocity.y,observedTargetVelocity.z),flight);
@@ -392,7 +733,7 @@ public final class BorosEntity extends Monster {
             if(com.onepunchcrafts.runtime.combat.BorosNpcGrappleRules.impact(age) && lastCarryBeat!=age) {
                 lastCarryBeat=age;
                 BorosNpcCombat.strikeVfx(this,carried,3);
-                BorosNpcCombat.hit(this,carried,"drive_impact",BorosNpcRules.CROSS_MULTIPLIER,false);
+                BorosNpcCombat.hit(this,carried,"drive_impact",com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_DRIVE_PUNCH,false);
                 com.onepunchcrafts.minecraft.BorosNpcAudio.punch(this,carried.getBoundingBox().getCenter(),false);
                 ((ServerLevel)level()).sendParticles(net.minecraft.core.particles.ParticleTypes.CRIT,
                         carried.getX(),carried.getY()+1,carried.getZ(),5,.2,.3,.2,.1);
@@ -526,6 +867,7 @@ public final class BorosEntity extends Monster {
     private void tryGrab() {
         LivingEntity target=getTarget();
         boolean valid=target!=null && BorosNpcCombat.opponent(this,target) && !target.isPassenger()
+                && com.onepunchcrafts.compat.encounter.EncounterPlaybooks.carriable(target)
                 && distanceToSqr(target)<4.2*4.2 && BorosNpcCombat.visible(this,target)
                 && target.position().subtract(position()).normalize().dot(getLookAngle())>.3;
         if(valid && target.startRiding(this,true)) {
@@ -551,7 +893,7 @@ public final class BorosEntity extends Monster {
             }
             driveMotion=new com.onepunchcrafts.runtime.combat.BorosGrabMotion(random.nextLong(),getYRot(),driveRoute);
             carried=target;entityData.set(IMPACT_TARGET,target.getId());lastCarryBeat=-1;driveDirection=new Vec3(-Math.sin(Math.toRadians(getYRot())),0,Math.cos(Math.toRadians(getYRot())));
-            BorosNpcCombat.hit(this,target,"grab",.7,false);carryImpact(true);recordExchange(true);
+            BorosNpcCombat.hit(this,target,"grab",com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_GRAB,false);carryImpact(true);recordExchange(true);
         } else {recordExchange(false);setAction(Action.IDLE);}
     }
     private void carryImpact(){carryImpact(false);}
@@ -608,20 +950,46 @@ public final class BorosEntity extends Monster {
         // Directional guard reduces a real incoming attack; it grants no invulnerability.
         if(action()==Action.GUARD && source.getEntity()!=null && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY)) {
             Vec3 toward=source.getEntity().position().subtract(position()).normalize();
-            if(toward.dot(getLookAngle())>.25)amount*=.35f;
+            if(toward.dot(getLookAngle())>.25)amount*=(float)com.onepunchcrafts.runtime.combat.BorosDamageRules.GUARD_TAKEN;
         }
         boolean projected=source.getEntity() instanceof LivingEntity attacker && MinecraftDamageAdapter.activeStrike(attacker,this)!=null;
-        if(!projected && amount<1.0e12f && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY))
-            amount=(float)Math.min(amount*(form()==2?.65:form()==1?.75:.55),BorosMitigationInterceptor.MAX_DAMAGE_PER_HIT);
+        // Only Serious blows (and commands or the void) pass whole, however big a blow is: a boss's
+        // "infinite" attack is still capped like any other.
+        if(!projected && !source.is(DamageTypeTags.BYPASSES_INVULNERABILITY))
+            amount=(float)Math.min(amount*com.onepunchcrafts.runtime.combat.BorosDamageRules.taken(form()),BorosMitigationInterceptor.MAX_DAMAGE_PER_HIT);
         float healthBefore=getHealth();
+        BorosRegeneration.Blow blow=definitive(source)?null:BorosRegeneration.absorb(amount,healthBefore,energy());
+        float landed=amount;
+        if(blow!=null)amount=blow.damage();
         boolean accepted=super.hurt(source,amount);
+        if(accepted && source.getEntity()!=null)barrage.hit(level().getGameTime(),landed);
+        if(accepted && source.getEntity()!=null)meteoric.taken(level().getGameTime(),landed);
+        if(accepted && blow!=null && (blow.tornApart() || blow.dies())) {
+            energy((float)(energy()-blow.energyCost()));ultimate.regrew(level().getGameTime(),blow.energyCost());
+        }
+        if(accepted && blow!=null && blow.tornApart() && rebuildTicks==0) {
+            cancelAction();rebuildTicks=BorosRegeneration.REBUILD_TICKS;fleeAfterTear=true;
+            entityData.set(TORN_AT,level().getGameTime());
+            var server=(ServerLevel)level();
+            server.sendParticles(net.minecraft.core.particles.ParticleTypes.EXPLOSION,getX(),getY()+getBbHeight()*.5,getZ(),4,.6,.9,.6,0);
+            // The body bursts: blood and flesh thrown outward with the pieces.
+            server.sendParticles(new net.minecraft.core.particles.DustParticleOptions(new org.joml.Vector3f(.55f,.03f,.08f),2.4f),
+                    getX(),getY()+getBbHeight()*.55,getZ(),70,.9,1.1,.9,.6);
+            float[] skin=form()==2?new float[]{.95f,.55f,.75f}:new float[]{.12f,.2f,.5f};
+            server.sendParticles(new net.minecraft.core.particles.DustParticleOptions(new org.joml.Vector3f(skin[0],skin[1],skin[2]),2f),
+                    getX(),getY()+getBbHeight()*.55,getZ(),40,1,1.1,1,.6);
+            level().playSound(null,blockPosition(),SoundEvents.BEACON_POWER_SELECT,SoundSource.HOSTILE,1.4f,.6f);
+        }
         if(accepted) {
             brain.hurt();lastDamage=level().getGameTime();
             if(form()==0)armorDamage=Math.max(armorDamage,getMaxHealth()-getHealth());
-            if(source.getEntity() instanceof LivingEntity attacker && BorosNpcCombat.opponent(this,attacker))setTarget(attacker);
+            // Hit by someone: he turns on them only if they outrank his current opponent; the small fry are ignored.
+            if(source.getEntity() instanceof LivingEntity attacker && BorosNpcCombat.opponent(this,attacker) && attacker!=getTarget() && !ignored(attacker)
+                    && (getTarget()==null || !getTarget().isAlive() || com.onepunchcrafts.runtime.combat.BorosRivalry.prefer(
+                    BorosNpcCombat.power(attacker),BorosNpcCombat.power(getTarget()))))setTarget(attacker);
             if(carried!=null && source.getEntity()==carried && grappleEscape.hit(level().getGameTime(),
                     Math.max(0,healthBefore-getHealth()),getMaxHealth()))cancelAction();
-            if(isAlive() && raw>getMaxHealth()*.025f && (action()==Action.CSRC || action()==Action.REGENERATE))cancelAction();
+            if(isAlive() && raw>getMaxHealth()*.025f && action()==Action.REGENERATE)cancelAction();
         }
         return accepted;
     }
@@ -635,6 +1003,7 @@ public final class BorosEntity extends Monster {
     @Override public void stopSeenByPlayer(ServerPlayer player){super.stopSeenByPlayer(player);boss.removePlayer(player);}
     @Override public void remove(RemovalReason reason){
         releaseCarry(false);castEpoch++;
+        if(decoy!=null){decoy.discard();decoy=null;}
         if(level().isClientSide && action()==Action.CSRC)
             net.minecraftforge.fml.DistExecutor.unsafeRunWhenOn(net.minecraftforge.api.distmarker.Dist.CLIENT,
                     ()->()->com.onepunchcrafts.client.render.BorosCsrcVfxRenderer.cancelCharge(getId()));
@@ -645,7 +1014,8 @@ public final class BorosEntity extends Monster {
     @Override public void addAdditionalSaveData(CompoundTag tag){
         super.addAdditionalSaveData(tag);tag.putInt("BorosForm",form());tag.putFloat("BorosEnergy",energy());
         tag.putFloat("BorosArmorDamage",armorDamage);tag.putLong("BorosExhaustedUntil",exhaustedUntil);
-        tag.putBoolean("BorosUltimateUsed",ultimateUsed);
+        tag.putBoolean("BorosUltimateUsed",ultimateUsed);tag.putInt("BorosRebuild",rebuildTicks);
+        tag.putInt("BorosWeakCombat",weakCombatTicks);tag.putBoolean("BorosIrritated",irritated);
     }
     @Override public void readAdditionalSaveData(CompoundTag tag){
         super.readAdditionalSaveData(tag);
@@ -659,6 +1029,8 @@ public final class BorosEntity extends Monster {
         if(tag.contains("BorosEnergy"))energy(tag.getFloat("BorosEnergy"));
         armorDamage=Float.isFinite(tag.getFloat("BorosArmorDamage"))?Mth.clamp((float)(tag.getFloat("BorosArmorDamage")*healthScale),0,getMaxHealth()):0;
         exhaustedUntil=tag.getLong("BorosExhaustedUntil");ultimateUsed=tag.getBoolean("BorosUltimateUsed");
+        rebuildTicks=Mth.clamp(tag.getInt("BorosRebuild"),0,BorosRegeneration.REBUILD_TICKS);
+        weakCombatTicks=Math.max(0,tag.getInt("BorosWeakCombat"));irritated=tag.getBoolean("BorosIrritated");
         setAction(Action.IDLE);entityData.set(FLYING,false);setNoGravity(false);
     }
     @Override public void handleEntityEvent(byte event){

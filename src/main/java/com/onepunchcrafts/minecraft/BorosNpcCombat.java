@@ -31,7 +31,7 @@ public final class BorosNpcCombat {
     private BorosNpcCombat() {}
     public static boolean opponent(BorosEntity caster, LivingEntity target) {
         return target != caster && target.isAlive() && !target.isSpectator() && !caster.isAlliedTo(target)
-                && !(target instanceof BorosEntity)
+                && !(target instanceof BorosEntity) && !(target instanceof com.onepunchcrafts.compat.encounter.EncounterDecoy)
                 && (!(target instanceof Player player) || !player.isCreative());
     }
     public static boolean huntTarget(BorosEntity caster,LivingEntity candidate) {
@@ -39,6 +39,33 @@ public final class BorosNpcCombat {
                 || candidate instanceof net.minecraft.world.entity.monster.Enemy
                 || candidate.getType().getCategory()==net.minecraft.world.entity.MobCategory.MONSTER);
     }
+    /** How strong a creature looks to Boros when he picks his opponent (BorosRivalry). */
+    public static double power(LivingEntity target) {
+        var attack = target.getAttribute(net.minecraft.world.entity.ai.attributes.Attributes.ATTACK_DAMAGE);
+        boolean saitama = target instanceof net.minecraft.server.level.ServerPlayer player
+                && com.onepunchcrafts.util.HelpUtility.isSaitamaServerSide(player);
+        return com.onepunchcrafts.runtime.combat.BorosRivalry.power(target.getMaxHealth(), target.getArmorValue(),
+                attack == null ? 0 : attack.getValue(), saitama);
+    }
+    /** A creature this tough is a real fight for Boros, whatever it is. */
+    public static final double STRONG_HEALTH = 1_000_000;
+
+    /**
+     * A strong opponent: someone with one of the mod's powers (Saitama, Garou, a Boros), or anything
+     * built like a boss. Ordinary mobs and powerless players are not.
+     */
+    public static boolean strong(LivingEntity target) {
+        // A boss he has a playbook for is a real fight, whatever its health says.
+        if (com.onepunchcrafts.compat.encounter.EncounterPlaybooks.find(target) != null) return true;
+        if (target instanceof net.minecraft.server.level.ServerPlayer player) {
+            var data = com.onepunchcrafts.util.HelpUtility.getSkillData(player);
+            return !data.getPowerState().powerSetId().equals(com.onepunchcrafts.runtime.state.PowerState.NONE)
+                    || com.onepunchcrafts.util.HelpUtility.isSaitamaServerSide(player)
+                    || data.getSkillPack() instanceof com.onepunchcrafts.common.skills.boros.BorosPack;
+        }
+        return target.getMaxHealth() >= STRONG_HEALTH;
+    }
+
     public static boolean visible(BorosEntity caster, LivingEntity target) {
         if (!BorosNpcTerrain.loadedArea(caster,new AABB(caster.getEyePosition(),target.getEyePosition()))) return false;
         return !LoadedRay.blocked((ServerLevel)caster.level(),new ClipContext(caster.getEyePosition(),target.getEyePosition(),
@@ -66,12 +93,17 @@ public final class BorosNpcCombat {
     }
     public static boolean hitExact(BorosEntity caster,LivingEntity target,String move,double amount,boolean ranged) {
         if(!opponent(caster,target))return false;
+        // A boss whose rules only accept players and explosions: his blow detonates (EncounterPlaybooks).
+        if(com.onepunchcrafts.compat.encounter.EncounterPlaybooks.explosiveBlows(target))
+            return com.onepunchcrafts.compat.encounter.EncounterPlaybooks.explode(caster,target,(float)amount);
         DamageSpec spec = new DamageSpec(Id.parse("onepunchcrafts:strike/boros_npc_"+move),
                 ranged ? DamageTier.DRAGON : DamageTier.ENHANCED,
                 amount,false,DamageSpec.IFramePolicy.IGNORE,
                 ranged ? Set.of(PROJECTILE) : Set.of());
         MinecraftDamageAdapter adapter = new MinecraftDamageAdapter(caster,target);
-        return OnePunchRuntime.DAMAGE.execute(new DamageContext(caster.getStringUUID(),adapter,spec),adapter).hadEffect();
+        var result = OnePunchRuntime.DAMAGE.execute(new DamageContext(caster.getStringUUID(),adapter,spec),adapter);
+        caster.dealt(result.healthLost());
+        return result.hadEffect();
     }
     public static void strikeVfx(BorosEntity caster,LivingEntity target,int style) {
         Vec3 surface=target.getBoundingBox().getCenter().lerp(target.getEyePosition(),.65);
@@ -110,7 +142,10 @@ public final class BorosNpcCombat {
             strikeVfx(caster,target,com.onepunchcrafts.runtime.combat.BorosStrikeMesh.style(action,age,caster.counterStrike()));
             if(!sounded){BorosNpcAudio.punch(caster,target.getBoundingBox().getCenter(),finalKick || caster.counterStrike());sounded=true;}
             String move=knee?"aerial_knee":finalKick?"kick":action==Action.RUSH?"rush_"+age:action.name().toLowerCase(java.util.Locale.ROOT);
-            if(!hit(caster,target,move,(knee?5:finalKick?2.2:action==Action.CROSS?com.onepunchcrafts.runtime.combat.BorosNpcRules.CROSS_MULTIPLIER:1)*(caster.counterStrike()?(caster.form()==0?1.8:1.25):1),false)) continue;
+            double scale=knee?com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_KNEE:finalKick?com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_KICK
+                    :action==Action.CROSS?com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_CROSS:com.onepunchcrafts.runtime.combat.BorosDamageRules.NPC_JAB;
+            if(caster.counterStrike())scale*=com.onepunchcrafts.runtime.combat.BorosDamageRules.npcCounter(caster.form());
+            if(!hit(caster,target,move,scale,false)) continue;
             if(target==caster.getTarget())connected=true;
             double resistance=Math.max(0,1-target.getAttributeValue(Attributes.KNOCKBACK_RESISTANCE));
             Vec3 forward=target.position().subtract(caster.position()).multiply(1,0,1).normalize();

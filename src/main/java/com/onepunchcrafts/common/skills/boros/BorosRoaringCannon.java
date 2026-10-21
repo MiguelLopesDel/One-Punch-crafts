@@ -66,7 +66,7 @@ public class BorosRoaringCannon implements Skill {
         double step = 0.75;
         double beamRadius = meteoric ? 3.2 : 1.8;
         double breakRadius = meteoric ? 2.4 : 1.25;
-        float damage = (float) (player.getAttributeValue(Attributes.ATTACK_DAMAGE) * (meteoric ? 18.0 : 9.0));
+        float damage = (float) (player.getAttributeValue(Attributes.ATTACK_DAMAGE) * com.onepunchcrafts.runtime.combat.BorosDamageRules.playerRoaringCannon(meteoric));
         Set<Integer> hitEntityIds = new HashSet<>();
 
         player.sendSystemMessage(Component.translatable("skill.boros.roaring_cannon.fire"));

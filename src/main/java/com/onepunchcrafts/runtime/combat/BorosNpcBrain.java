@@ -32,6 +32,14 @@ public final class BorosNpcBrain {
     private int motionTicks;
     private final double orbitPhase;
     public BorosNpcBrain(){this(0);}
+    /**
+     * Facing a strong opponent, Released and Meteoric Boros never stand idle: no rooted regeneration,
+     * no planted guard; every decision fires, closes in, strikes or moves (passive regeneration goes on).
+     */
+    private boolean relentless;
+    public void relentless(boolean strongOpponent){relentless=strongOpponent;}
+    /** Armored Boros worn out by weak opponents: see BorosNpcArmoredBrain#irritated. */
+    public void irritated(boolean irritated){armored.irritated(irritated);}
     public BorosNpcBrain(long seed){armored=new BorosNpcArmoredBrain(seed);orbitPhase=(mix(seed)>>>1)%1000*.01;earlyUltimate=(mix(seed)&1)==0;}
     private static long mix(long v){
         v=(v^(v>>>30))*0xbf58476d1ce4e5b9L;
@@ -99,6 +107,8 @@ public final class BorosNpcBrain {
         if(wantsUltimate(s))return Action.CSRC;
         if(s.form()==0 && BorosNpcRules.releaseArmor(s.healthShare(),1))return Action.RELEASE;
         Action recovery=survival.choose(s,projectileThreat || blockedTicks>=6);
+        if(relentless && s.form()>0 && recovery==Action.REGENERATE)
+            recovery=s.visible() && s.energy()>=4_000_000f && s.distance()>6?Action.ENERGY_BLAST:Action.INTERCEPT;
         if(recovery!=Action.IDLE){sequence.clear();connected=false;return recovery;}
         if(s.form()==1 && s.energy()>=100_000_000f && (s.healthShare()<.58 || chaseTicks>=100 || s.combatTicks()>=480 && s.exchanges()>=8))return Action.METEORIC_BURST;
         // Occlusion changes pursuit, not ownership of the encounter.
@@ -137,7 +147,7 @@ public final class BorosNpcBrain {
                 && s.combatTicks()-lastGrab>=180) {
             lastGrab=s.combatTicks();connected=false;return Action.GRAB_DRIVE;
         }
-        if(s.previous()==Action.BACKSTEP && !s.regenerated() && s.healthShare()<.45
+        if(!relentless && s.previous()==Action.BACKSTEP && !s.regenerated() && s.healthShare()<.45
                 && s.energy()>=150_000_000f && s.recentlyHurt() && s.distance()>=9)return Action.REGENERATE;
         if(s.form()==0 || s.distance()<6)releasedVolley=0;
         if(s.form()>0 && s.distance()>=6 && s.distance()<96 && s.energy()>=4_000_000f) {
@@ -165,11 +175,13 @@ public final class BorosNpcBrain {
         // Secure altitude before committing to a stationary cannon, keeping mobile blasts available.
         if(Math.abs(altitudeGap)>3 && s.distance()>4)return Action.DASH;
         // Never heal while standing in the opponent's attack range.
-        if(s.form()>0 && !s.regenerated() && s.healthShare()<.45 && s.energy()>=150_000_000f
+        if(!relentless && s.form()>0 && !s.regenerated() && s.healthShare()<.45 && s.energy()>=150_000_000f
                 && s.recentlyHurt())return s.distance()<9?Action.BACKSTEP:Action.REGENERATE;
         if(s.previous()==Action.GUARD && s.distance()<4.2){counter=true;return Action.CROSS;}
         if(s.targetAttacking() && s.distance()<5 && s.combatTicks()-lastDefense>45 && pressure>0) {
             lastDefense=s.combatTicks();connected=false;
+            // against a strong opponent, a released Boros slips aside instead of planting a guard
+            if(relentless && s.form()>0)return pressure>=4?Action.BACKSTEP:Action.SIDESTEP;
             return pressure>=4?Action.BACKSTEP:Action.GUARD;
         }
         if(s.form()>0 && s.visible() && s.distance()>5 && s.distance()<96 && s.energy()>=4_000_000f) {

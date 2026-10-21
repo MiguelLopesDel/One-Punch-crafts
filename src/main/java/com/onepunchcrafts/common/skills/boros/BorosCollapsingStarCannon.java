@@ -82,19 +82,19 @@ public class BorosCollapsingStarCannon implements Skill {
     private static final long MAX_TICK_BUDGET = 8_000_000L;
     private static final long HEALTHY_TICK_NANOS = 53_000_000L;
     private static final long LAGGING_TICK_NANOS = 58_000_000L;
-    private static final double DIRECT_DAMAGE_MULTIPLIER = 500.0;
-    private static final double BACKBLAST_DAMAGE_MULTIPLIER = 220.0;
-    private static final double SHOCKWAVE_DAMAGE_MULTIPLIER = 300.0;
-    private static final float MIN_DIRECT_DAMAGE = 50_000_000.0f;
-    private static final float MIN_BACKBLAST_DAMAGE = 60_000_000.0f;
-    private static final float MIN_SHOCKWAVE_DAMAGE = 80_000_000.0f;
+    private static final double DIRECT_DAMAGE_MULTIPLIER = com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_DIRECT;
+    private static final double BACKBLAST_DAMAGE_MULTIPLIER = com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_BACKBLAST;
+    private static final double SHOCKWAVE_DAMAGE_MULTIPLIER = com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_SHOCKWAVE;
+    private static final float MIN_DIRECT_DAMAGE = com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_MIN_DIRECT;
+    private static final float MIN_BACKBLAST_DAMAGE = com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_MIN_BACKBLAST;
+    private static final float MIN_SHOCKWAVE_DAMAGE = com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_MIN_SHOCKWAVE;
     // Sustained area damage: pulses cover the whole destruction footprint for
     // AS LONG AS blocks are still being destroyed (nothing walks out of the
     // blast), and keep biting with falloff well past the visible craters —
     // it is area damage after all. MIN is a floor, MAX a safety cap.
-    private static final int AREA_DAMAGE_MIN_PULSES = 24;
-    private static final int AREA_DAMAGE_MAX_PULSES = 360;
-    private static final long AREA_DAMAGE_INTERVAL_MS = 500L;
+    private static final int AREA_DAMAGE_MIN_PULSES = com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_MIN_PULSES;
+    private static final int AREA_DAMAGE_MAX_PULSES = com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_MAX_PULSES;
+    private static final long AREA_DAMAGE_INTERVAL_MS = com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_PULSE_INTERVAL_MS;
     private static final double CORRIDOR_DAMAGE_RADIUS = 20.0;
     private static final double CORRIDOR_DAMAGE_OUTER = 48.0;
     private static final double AREA_DAMAGE_MIN_FALLOFF = 0.10;
@@ -409,7 +409,8 @@ public class BorosCollapsingStarCannon implements Skill {
             int pulse = pulses.incrementAndGet();
             // Later pulses soften so stragglers at the fringe are mauled, not
             // necessarily one-shot, while anything inside keeps being erased.
-            float scale = pulse <= 6 ? 1.0f : 0.55f;
+            float scale = pulse <= com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_FULL_PULSES
+                    ? 1.0f : com.onepunchcrafts.runtime.combat.BorosDamageRules.CSRC_SOFT_PULSE;
             damageDisc(level, player, source, impactCenter, impactRadius, impactRadius * 1.25, pulseDamage * scale);
             damageCorridor(level, player, source, start, look, beamLength, pulseDamage * scale);
             // Keep pulsing for the whole life of the destruction pipeline.

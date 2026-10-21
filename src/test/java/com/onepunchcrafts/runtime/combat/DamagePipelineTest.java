@@ -69,7 +69,8 @@ class DamagePipelineTest {
 
         DamageApplier.ApplyResult result = new DamagePipeline().execute(hit, new FakeApplier(target, false));
 
-        assertEquals(138_000_000, result.healthAfter(), 0.01, "non-Serious hits cap at 8% max health");
+        double landed = Math.min(100_000_000 * BorosDamageRules.taken(2), BorosMitigationInterceptor.MAX_DAMAGE_PER_HIT);
+        assertEquals(150_000_000 - landed, result.healthAfter(), 0.01, "non-Serious hits are capped at a share of his health");
     }
 
     @Test

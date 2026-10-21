@@ -30,7 +30,7 @@ public class BorosRegeneration implements Skill {
             return SkillExecutionResult.CONTINUE;
         }
 
-        if (pack.consumeEnergy(BorosConfig.ACTIVE_REGEN_COST)) {
+        if (pack.consumeEnergy(pack.activeRegenerationCost())) {
             pack.startUltraRegeneration();
             // Define o cooldown de 5 minutos (6000 ticks)
             pack.setTicksToUseUltraRegeneration(6_000);
