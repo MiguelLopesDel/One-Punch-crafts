@@ -222,5 +222,11 @@
   "subtitles.onepunchcrafts.boros_heavy": "Boros strikes heavily",
   "subtitles.onepunchcrafts.boros_swing": "Boros swings",
   "subtitles.onepunchcrafts.boros_debris": "Debris shatters",
-  "subtitles.onepunchcrafts.boros_beam_break": "Beam shatters terrain"
+  "subtitles.onepunchcrafts.boros_beam_break": "Beam shatters terrain",
+  "chat.onepunchcrafts.npc_says": "<%s> %s",
+  "encounter.onepunchcrafts.chaos_guardian.intro": "Ah, so you're the Chaos Dragon. You look strong.",
+  "encounter.onepunchcrafts.chaos_guardian.crystals": "Oh, these crystals look interesting... what if I break them?",
+  "encounter.onepunchcrafts.wroughtnaut.intro": "An armor that walks on its own? Let's see what you're made of.",
+  "encounter.onepunchcrafts.wroughtnaut.insight": "I see... your front is all steel. When you bury that axe, your back is open.",
+  "encounter.onepunchcrafts.wroughtnaut.give_up": "Hmph. This is going nowhere... for now."
 }

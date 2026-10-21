@@ -222,5 +222,11 @@
   "subtitles.onepunchcrafts.boros_heavy": "Boros golpeia com força",
   "subtitles.onepunchcrafts.boros_swing": "Boros desfere um golpe",
   "subtitles.onepunchcrafts.boros_debris": "Destroços se partem",
-  "subtitles.onepunchcrafts.boros_beam_break": "Raio despedaça o terreno"
+  "subtitles.onepunchcrafts.boros_beam_break": "Raio despedaça o terreno",
+  "chat.onepunchcrafts.npc_says": "<%s> %s",
+  "encounter.onepunchcrafts.chaos_guardian.intro": "Ah, então você é o Dragão do Caos. Parece forte.",
+  "encounter.onepunchcrafts.chaos_guardian.crystals": "Oh, esses cristais parecem interessantes... e se eu quebrá-los?",
+  "encounter.onepunchcrafts.wroughtnaut.intro": "Uma armadura que anda sozinha? Vamos ver do que você é feito.",
+  "encounter.onepunchcrafts.wroughtnaut.insight": "Entendi... a frente é só aço. Quando você cravar esse machado, suas costas ficam abertas.",
+  "encounter.onepunchcrafts.wroughtnaut.give_up": "Hmph. Isso não está levando a nada... por enquanto."
 }
