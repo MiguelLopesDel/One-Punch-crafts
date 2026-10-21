@@ -4,12 +4,8 @@ package com.onepunchcrafts.runtime.combat;
 public final class GarouMonsterizationRules {
     public static final int MAX_PROGRESS = 300;
     private static final int[] THRESHOLDS = {0, 30, 90, 180, 300};
-    /**
-     * Garou's power, scaled against the mod's own measures: Boros has 150 million health, Saitama's
-     * Normal Punch deals 10 million. Human Garou is an S-class hero's equal; each monster stage climbs,
-     * and the last stands close to Boros (more durable, less raw power), as fans read the manga.
-     */
-    private static final double[] HEALTH = {2_000_000, 8_000_000, 25_000_000, 60_000_000, 120_000_000};
+    /** Maximum health per stage: human, then the four monster stages. */
+    private static final double[] HEALTH = {200_000, 8_000_000, 25_000_000, 60_000_000, 120_000_000};
     private static final double[] SPEED = {0.22, 0.28, 0.34, 0.40, 0.46};
     private static final double[] ATTACKSPEED = {12, 14, 16, 18, 20};
     private static final double[] STABILITY = {0.1, 0.3, 0.55, 0.65, 0.75};
@@ -67,6 +63,18 @@ public final class GarouMonsterizationRules {
         return (inCombat ? 0.5 : 1) / seconds;
     }
     public static double resistance(int stage) { return RESISTANCE[clamp(stage)]; }
+
+    /** Saitama Mode (copying him, a cosmic-form ability) strengthens the cosmic form by this much. */
+    public static final double SAITAMA_MODE_COSMIC = 1.13;
+
+    /**
+     * How much stronger Garou's blows are in a form (every blow but the Serious ones): the cosmic
+     * form's, with Saitama Mode on top, else the stage's.
+     */
+    public static double formStrength(int stage, boolean cosmic, boolean saitamaMode) {
+        if (cosmic) return COSMIC_STRENGTH * (saitamaMode ? SAITAMA_MODE_COSMIC : 1);
+        return strength(stage);
+    }
     public static double heatResistance(int stage) { return HEATRESISTANCE[clamp(stage)]; }
     public static int threshold(int stage) { return THRESHOLDS[clamp(stage)]; }
     private static int clamp(int stage) { return Math.max(0, Math.min(4, stage)); }

@@ -180,6 +180,8 @@ public final class GarouContent {
     public static final Id CUE_GRAVITY_BARRAGE = id("cue/garou_gravity_barrage");
     public static final Id CUE_GRAVITY_BARRAGE_BLOW = id("cue/garou_gravity_barrage_blow");
     public static final int GRAVITY_BARRAGE_BLOWS = 5, GRAVITY_BARRAGE_FIRST = 6, GRAVITY_BARRAGE_SPACING = 4;
+    /** How long the punch's singularity and the barrage's small ones last, and how often their core crushes. */
+    public static final int GRAVITY_WELL_LIFE = 60, GRAVITY_BARRAGE_WELL_LIFE = 40, GRAVITY_CRUSH_INTERVAL = 10;
     public static final Id CUE_NUCLEAR = id("cue/garou_nuclear");
     /** The Nuclear Fission Fist goes off: at the punched creature, or where the caster aims. */
     public static final Id CUE_NUCLEAR_DETONATE = id("cue/garou_nuclear_detonate");

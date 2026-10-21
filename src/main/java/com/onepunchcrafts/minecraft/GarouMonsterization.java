@@ -32,13 +32,12 @@ public final class GarouMonsterization {
     private static final String KEY = "onepunchcrafts:garou_evolution";
     private static final Map<ServerPlayer, Combat> COMBAT = new WeakHashMap<>();
     private static final class Encounter {
-        long first, last, threat, response = Long.MIN_VALUE / 2;
-        int earned;
-        Encounter(long now) { first = last = now; threat = Long.MIN_VALUE / 2; }
+        long first, threat, response = Long.MIN_VALUE / 2;
+        Encounter(long now) { first = now; threat = Long.MIN_VALUE / 2; }
     }
     private static final class Combat {
         final Map<UUID, Encounter> encounters = new LinkedHashMap<>();
-        long lastCombat = Long.MIN_VALUE / 2, flurryAt = Long.MIN_VALUE / 2, guardedJabAt = Long.MIN_VALUE / 2;
+        long flurryAt = Long.MIN_VALUE / 2, guardedJabAt = Long.MIN_VALUE / 2;
         UUID flurryTarget;
         int nextHand, projectedStage = -1;
         boolean wasCosmic;
@@ -72,16 +71,25 @@ public final class GarouMonsterization {
     private static Encounter encounter(ServerPlayer player, LivingEntity target) {
         Combat combat = COMBAT.computeIfAbsent(player, ignored -> new Combat());
         long now = player.serverLevel().getGameTime();
-        combat.lastCombat = now;
-        combat.encounters.values().removeIf(e -> now - e.last > 600);
         Encounter result = combat.encounters.get(target.getUUID());
         if (result == null) {
             if (combat.encounters.size() >= 8) combat.encounters.remove(combat.encounters.keySet().iterator().next());
             result = new Encounter(now);
             combat.encounters.put(target.getUUID(), result);
         }
-        result.last = now;
         return result;
+    }
+
+    private static boolean inCombat(ServerPlayer player) {
+        return ((com.onepunchcrafts.common.mixin.CombatTrackerAccessor) player.getCombatTracker()).onePunchCrafts$inCombat();
+    }
+
+    /**
+     * A blow Garou parried or deflected never reaches vanilla's combat tracker, as its damage event is canceled:
+     * record it as a blow of no damage, so a fight of parries still counts as a fight.
+     */
+    public static void parried(ServerPlayer player, DamageSource source) {
+        player.getCombatTracker().recordDamage(source, 0);
     }
 
     /** A survived, meaningful hit or deliberate defense establishes pressure from this opponent. */
@@ -110,9 +118,8 @@ public final class GarouMonsterization {
                 || !validOpponent(player, target) || HelpUtility.isSaitamaServerSide(target)) return;
         Encounter e = encounter(player, target);
         long now = player.serverLevel().getGameTime();
-        if (now - e.first < 40 || now - e.threat > 200 || now - e.response < 12 || e.earned >= 60) return;
+        if (now - e.first < 40 || now - e.threat > 200 || now - e.response < 12) return;
         e.response = now;
-        e.earned += 3;
         int oldStage = stage(player);
         data(player).putInt("progress", Math.min(GarouMonsterizationRules.MAX_PROGRESS, progress(player) + 3));
         if (stage(player) != oldStage) {
@@ -155,6 +162,8 @@ public final class GarouMonsterization {
         if (!garou(player)) { clear(player); return; }
         Combat combat = COMBAT.computeIfAbsent(player, ignored -> new Combat());
         long now = player.serverLevel().getGameTime();
+        // Encounters last as long as vanilla's combat state: once out of combat, the next fight starts over.
+        if (!inCombat(player)) combat.encounters.clear();
         int stage = stage(player);
         boolean cosmic = cosmic(player);
         // Migrate an old timed buff without letting its expiration remove our independent form tags.

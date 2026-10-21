@@ -114,6 +114,7 @@ public final class GarouCombatSystem {
         if (to.lengthSqr() < 1e-6) return false;
         Vec3 facing = player.getLookAngle().multiply(1, 0, 1).normalize();
         if (facing.dot(to.normalize()) < 0.2) return false;
+        GarouMonsterization.parried(player, source);
         GarouMonsterization.pressure(player, attacker, event.getAmount());
         GarouMonsterization.response(player, attacker);
         event.setAmount(0);
@@ -689,6 +690,7 @@ public final class GarouCombatSystem {
                     ? "technique.garou.adaptation.counter" : "combat.garou.parried"), true);
         }
         if (perfect) {
+            GarouMonsterization.parried(player, source);
             GarouMonsterization.pressure(player, attacker, event.getAmount());
             GarouMonsterization.response(player, attacker);
             event.setAmount(0);

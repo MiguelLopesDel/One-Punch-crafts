@@ -635,6 +635,8 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
 
     /** Hit-stun without teleporting: repeated waves bleed away escape motion. */
     private void pinBarrageTarget(LivingEntity target) {
+        // Boros breaking away is not held: he is propelled out of the barrage, as he re-formed after it in the manga.
+        if (target instanceof com.onepunchcrafts.common.entity.BorosEntity boros && boros.breakingAway()) return;
         Vec3 movement = target.getDeltaMovement();
         target.setDeltaMovement(movement.x * 0.2, Math.min(movement.y, 0.08), movement.z * 0.2);
         target.hasImpulse = true;
@@ -700,13 +702,13 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
     /** How much stronger Garou's martial blows are in his current form. */
     static double garouFormMultiplier(com.onepunchcrafts.runtime.state.TagSet tags) {
         boolean saitamaMode = tags.contains(GarouContent.TAG_MODE_SAITAMA);
-        double cosmic = com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.COSMIC_STRENGTH;
-        if (tags.contains(GarouContent.TAG_COSMIC)) return saitamaMode ? cosmic * 1.13 : cosmic;
-        for (int stage = 4; stage >= 1; stage--)
-            if (tags.contains(GarouContent.MONSTER_STAGE_TAGS.get(stage - 1)))
-                return com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.strength(stage);
-        if (tags.contains(GarouContent.TAG_MONSTER)) return 1.8;
-        return saitamaMode ? 1.2 : 1.0;
+        int stage = 0;
+        for (int s = 4; s >= 1 && stage == 0; s--)
+            if (tags.contains(GarouContent.MONSTER_STAGE_TAGS.get(s - 1))) stage = s;
+        // the retired timed monster buff still counts, as the first carapace stage did
+        if (stage == 0 && tags.contains(GarouContent.TAG_MONSTER)) return 1.8;
+        return com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.formStrength(stage,
+                tags.contains(GarouContent.TAG_COSMIC), saitamaMode);
     }
 
     /**

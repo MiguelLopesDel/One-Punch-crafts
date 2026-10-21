@@ -49,7 +49,7 @@ public final class GravityWells {
     public static final double CORE = 2.5;
     public static final double CONSUME = 2.0;
     public static final double COLLAPSE_RADIUS = 5;
-    public static final int LIFE_TICKS = 60;
+    public static final int LIFE_TICKS = GarouContent.GRAVITY_WELL_LIFE;
     public static final int CRUSH_TICKS = 40;
     private static final int MAX_WELLS = 16;
 
@@ -83,7 +83,7 @@ public final class GravityWells {
     public static final double MELEE_REACH = 5;
     /** The barrage's small singularities: smaller, shorter, opened at most this far ahead. */
     public static final double BARRAGE_RADIUS = 9, BARRAGE_REACH = 9;
-    public static final int BARRAGE_LIFE = 40;
+    public static final int BARRAGE_LIFE = GarouContent.GRAVITY_BARRAGE_WELL_LIFE;
 
     private static final List<Well> WELLS = new ArrayList<>();
     private static final Map<LivingEntity, Long> CRUSHED = new WeakHashMap<>();
@@ -203,7 +203,7 @@ public final class GravityWells {
     private static void pull(Well well, ServerPlayer caster, long age, List<Runnable> afterwards) {
         if (!well.level.isLoaded(net.minecraft.core.BlockPos.containing(well.centre))) return;
         AABB bounds = new AABB(well.centre, well.centre).inflate(well.radius);
-        boolean crushTick = age % 10 == 0;
+        boolean crushTick = age % GarouContent.GRAVITY_CRUSH_INTERVAL == 0;
         for (Entity entity : well.level.getEntities((Entity) null, bounds, e -> e.isAlive() && e != caster)) {
             Vec3 to = well.centre.subtract(entity.getBoundingBox().getCenter());
             double distance = to.length();
