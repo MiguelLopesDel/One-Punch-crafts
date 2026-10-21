@@ -35,6 +35,12 @@ public class CsrcOptionsScreen extends Screen {
         addRenderableWidget(Button.builder(Component.translatable("gui.onepunchcrafts.vfx_options.saitama_per_skill"),
                 button -> minecraft.setScreen(new SaitamaVfxOptionsScreen(this)))
                 .bounds(x, y, 200, 20).build());
+        y += 24;
+
+        addRenderableWidget(CycleButton.onOffBuilder(ClientConfig.TECHNIQUE_WHEEL_USE_ON_RELEASE.get())
+                .create(x, y, 200, 20,
+                        Component.translatable("gui.onepunchcrafts.options.wheel_use_on_release"),
+                        (button, value) -> ClientConfig.TECHNIQUE_WHEEL_USE_ON_RELEASE.set(value)));
         y += 28;
 
         addRenderableWidget(CycleButton.onOffBuilder(ClientConfig.CSRC_CASTER_BEAM_VIEW.get())

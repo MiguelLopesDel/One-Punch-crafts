@@ -23,5 +23,6 @@ public class RegisterKeyMappingsEventHandler {
         event.register(Keybinding.INSTANCE.GAROU_PURSUIT);
         event.register(Keybinding.INSTANCE.GAROU_GUARD);
         event.register(Keybinding.INSTANCE.GAROU_HEAVY_ATTACK);
+        for (var quickSlot : Keybinding.INSTANCE.QUICK_SLOTS) event.register(quickSlot);
     }
 }

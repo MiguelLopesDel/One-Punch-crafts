@@ -23,6 +23,7 @@ public final class ClientConfig {
     public static final ForgeConfigSpec.DoubleValue CSRC_VOICE_VOLUME;
     public static final ForgeConfigSpec.DoubleValue CSRC_MUSIC_VOLUME;
     public static final ForgeConfigSpec.BooleanValue GAROU_ASCENSION_CINEMATIC;
+    public static final ForgeConfigSpec.BooleanValue TECHNIQUE_WHEEL_USE_ON_RELEASE;
 
     static {
         ForgeConfigSpec.Builder builder = new ForgeConfigSpec.Builder();
@@ -58,6 +59,12 @@ public final class ClientConfig {
                         "form is handed over at once, as if the cinematic had been skipped (jump skips it",
                         "while it plays). Other players' transformations still show in the world.")
                 .define("garouAscensionCinematic", true);
+        builder.pop();
+        builder.push("techniques");
+        TECHNIQUE_WHEEL_USE_ON_RELEASE = builder
+                .comment("Releasing the technique wheel's key on a technique also uses it, with no press of the",
+                        "use key afterwards. Toggles and dials are still only operated inside the wheel.")
+                .define("wheelUseOnRelease", false);
         builder.pop();
         SPEC = builder.build();
     }

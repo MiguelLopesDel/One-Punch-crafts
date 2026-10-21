@@ -5,7 +5,10 @@ import com.onepunchcrafts.client.Keybinding;
 import com.onepunchcrafts.client.gui.CsrcOptionsScreen;
 import com.onepunchcrafts.client.gui.GuiDimension;
 import com.onepunchcrafts.client.gui.TechniqueWheelScreen;
+import com.onepunchcrafts.api.Id;
+import com.onepunchcrafts.client.input.TechniqueQuickSlotStore;
 import com.onepunchcrafts.client.input.TechniqueSelectorKeyState;
+import com.onepunchcrafts.client.power.TechniquePresentation;
 import com.onepunchcrafts.common.capability.OnePunchPlayer;
 import com.onepunchcrafts.common.skills.boros.BorosPack;
 import com.onepunchcrafts.common.skills.saitama.ExtremeSpeed;
@@ -18,6 +21,7 @@ import com.onepunchcrafts.network.packet.SeriousFartPacket;
 import com.onepunchcrafts.network.packet.SpecialSkillPacket;
 import com.onepunchcrafts.network.packet.TeleportPacket;
 import com.onepunchcrafts.network.packet.ActivateTechniqueIntentPacket;
+import com.onepunchcrafts.network.packet.SelectTechniqueIntentPacket;
 import com.onepunchcrafts.network.packet.SwapTechniqueIntentPacket;
 import com.onepunchcrafts.runtime.state.PowerState;
 import com.onepunchcrafts.runtime.OnePunchRuntime;
@@ -100,6 +104,8 @@ public class ClientTickEventHandler {
             managerAnimation(player);
             onKeySpecialSkillPressed();
         }
+        for (int slot = 0; slot < Keybinding.INSTANCE.QUICK_SLOTS.length; slot++)
+            if (Keybinding.INSTANCE.QUICK_SLOTS[slot].consumeClick() && playerExist) useQuickSlot(player, slot);
         if (Keybinding.INSTANCE.USE_FART.isDown() && playerExist) {
             NetworkRegister.sendToServer(new SeriousFartPacket());
         }
@@ -195,6 +201,29 @@ public class ClientTickEventHandler {
             }
         }
         NetworkRegister.sendToServer(new SpecialSkillPacket());
+    }
+
+    /** Selects the slot's technique and fires it at once: the wheel and the use key in one press. */
+    private static void useQuickSlot(LocalPlayer player, int slot) {
+        PowerState state = HelpUtility.getSkillData(player).getPowerState();
+        if (state.powerSetId().equals(PowerState.NONE)) return;
+        Id technique = TechniqueQuickSlotStore.slots().get(state.powerSetId(), slot);
+        if (technique == null) {
+            player.displayClientMessage(Component.translatable("technique.quick_slot.empty", slot + 1), true);
+            return;
+        }
+        if (!OnePunchRuntime.POWERS.isAvailable(state, technique)) {
+            player.displayClientMessage(Component.translatable("technique.quick_slot.unavailable",
+                    TechniquePresentation.name(OnePunchRuntime.REGISTRIES.techniques.require(technique), state)), true);
+            return;
+        }
+        if (!technique.equals(state.abilities().selectedTechnique())) {
+            OnePunchRuntime.POWERS.select(state, technique);
+            state.consumeDirty();
+            NetworkRegister.sendToServer(new SelectTechniqueIntentPacket(technique));
+        }
+        managerAnimation(player);
+        NetworkRegister.sendToServer(new ActivateTechniqueIntentPacket(technique));
     }
 
     private static void managerAnimation(LocalPlayer player) {

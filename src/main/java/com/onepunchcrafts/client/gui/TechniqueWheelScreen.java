@@ -3,7 +3,10 @@ package com.onepunchcrafts.client.gui;
 import com.onepunchcrafts.api.Id;
 import com.onepunchcrafts.api.PowerSetDefinition;
 import com.onepunchcrafts.api.Technique;
+import com.onepunchcrafts.client.ClientConfig;
 import com.onepunchcrafts.client.Keybinding;
+import com.onepunchcrafts.client.input.TechniqueQuickSlotStore;
+import com.onepunchcrafts.client.input.TechniqueQuickSlots;
 import com.onepunchcrafts.client.input.TechniqueWheelReleasePolicy;
 import com.onepunchcrafts.client.power.TechniquePresentation;
 import com.onepunchcrafts.network.NetworkRegister;
@@ -17,6 +20,7 @@ import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
 
@@ -79,6 +83,13 @@ public final class TechniqueWheelScreen extends Screen {
             TechniqueIconRenderer.draw(graphics, technique.presentation().icon(),
                     slotX + 2, slotY + 2, ICON_SIZE);
             renderSlotState(graphics, technique, slotX, slotY);
+            int quickSlot = TechniqueQuickSlotStore.slots().slotOf(state.powerSetId(), id);
+            if (quickSlot >= 0) {
+                String label = String.valueOf(quickSlot + 1);
+                int badgeX = slotX + SLOT_SIZE - font.width(label) - 4;
+                graphics.fill(badgeX - 2, slotY + 1, slotX + SLOT_SIZE - 1, slotY + font.lineHeight + 2, 0xE0101010);
+                graphics.drawString(font, label, badgeX, slotY + 2, 0xFFFFD27A, false);
+            }
         }
 
         PowerSetDefinition.TechniquePage currentPage = powerSet.techniquePages().get(page);
@@ -311,6 +322,21 @@ public final class TechniqueWheelScreen extends Screen {
         boolean contains(double x, double y) { return x >= left && x < right && y >= top && y < bottom; }
     }
 
+    /** 1..4 (or a quick slot's own key) over a technique binds it to that quick slot; again unbinds it. */
+    @Override
+    public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        Technique technique = hoveredTechnique();
+        if (technique != null) {
+            for (int slot = 0; slot < TechniqueQuickSlots.COUNT; slot++) {
+                if (keyCode == GLFW.GLFW_KEY_1 + slot || Keybinding.INSTANCE.QUICK_SLOTS[slot].matches(keyCode, scanCode)) {
+                    TechniqueQuickSlotStore.assign(state.powerSetId(), slot, technique.id());
+                    return true;
+                }
+            }
+        }
+        return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
     @Override
     public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
         if (Keybinding.INSTANCE.CHANGE_SKILL.matches(keyCode, scanCode)) {
@@ -323,7 +349,14 @@ public final class TechniqueWheelScreen extends Screen {
     public void releaseSelectionKey() {
         if (confirmed) return;
         switch (TechniqueWheelReleasePolicy.resolve(pointerMoved, hovered >= 0)) {
-            case CONFIRM -> confirmAndClose();
+            case CONFIRM -> {
+                Technique chosen = hoveredTechnique();
+                confirmAndClose();
+                // Optional: releasing the key also fires the choice, as the use key would. Never for a toggle
+                // or a dial, which the wheel itself operates.
+                if (chosen != null && !hasDirectControl(chosen) && ClientConfig.TECHNIQUE_WHEEL_USE_ON_RELEASE.get())
+                    NetworkRegister.sendToServer(new ActivateTechniqueIntentPacket(chosen.id()));
+            }
             case CANCEL -> onClose();
             case KEEP_OPEN -> waitingForClick = true;
         }

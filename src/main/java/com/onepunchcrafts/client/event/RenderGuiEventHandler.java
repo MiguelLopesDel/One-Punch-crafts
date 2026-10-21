@@ -80,6 +80,7 @@ public class RenderGuiEventHandler {
         graphics.fill(x - 1, y - 1, x + iconBox + 1, y + iconBox + 1, 0xD0000000);
         graphics.fill(x, y, x + iconBox, y + iconBox, frame);
         TechniqueIconRenderer.draw(graphics, icon, x + 2, y + 2, iconBox - 4);
+        renderQuickSlots(state, width / 2, y - 22, font, graphics);
         int textX = x + iconBox + 6;
         int lineY = y + (contentHeight - lines * (font.lineHeight + 1)) / 2;
         graphics.drawString(font, name, textX, lineY, 0xFFFFD27A, true);
@@ -89,6 +90,31 @@ public class RenderGuiEventHandler {
             lineY += font.lineHeight + 1;
         }
         if (active.isPresent()) graphics.drawString(font, active.orElseThrow(), textX, lineY, 0xFFD8D8D8, true);
+    }
+
+    /** The bound quick slots, centred on the row above the technique box; nothing when none is bound. */
+    private static void renderQuickSlots(PowerState state, int centerX, int y, Font font, GuiGraphics graphics) {
+        var slots = com.onepunchcrafts.client.input.TechniqueQuickSlotStore.slots();
+        int count = com.onepunchcrafts.client.input.TechniqueQuickSlots.COUNT, box = 18, gap = 4;
+        boolean any = false;
+        for (int slot = 0; slot < count; slot++) any |= slots.get(state.powerSetId(), slot) != null;
+        if (!any) return;
+        int x = centerX - (count * box + (count - 1) * gap) / 2;
+        for (int slot = 0; slot < count; slot++, x += box + gap) {
+            Id technique = slots.get(state.powerSetId(), slot);
+            boolean available = OnePunchRuntime.POWERS.isAvailable(state, technique);
+            int frame = technique == null ? 0x80303030 : technique.equals(state.abilities().selectedTechnique())
+                    ? 0xFFF1B75E : available ? 0xFFE9E4D8 : 0xFF6A6A6A;
+            graphics.fill(x - 1, y - 1, x + box + 1, y + box + 1, 0xD0000000);
+            graphics.fill(x, y, x + box, y + box, frame);
+            if (technique != null) {
+                TechniqueIconRenderer.draw(graphics, OnePunchRuntime.REGISTRIES.techniques.require(technique)
+                        .presentation().icon(), x + 1, y + 1, box - 2);
+                // an unavailable technique (another form's) is dimmed
+                if (!available) graphics.fill(x, y, x + box, y + box, 0x99000000);
+            }
+            graphics.drawString(font, String.valueOf(slot + 1), x + box - 5, y + box - 7, 0xFFFFFFFF, true);
+        }
     }
 
     private static void renderBorosEnergy(BorosPack boros, int width, int height, Font font, GuiGraphics guiGraphics) {

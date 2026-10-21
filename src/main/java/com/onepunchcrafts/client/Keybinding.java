@@ -67,5 +67,10 @@ public class Keybinding {
             KeyConflictContext.IN_GAME, InputConstants.getKey(InputConstants.KEY_B, -1), CATEGORY);
     public final KeyMapping GAROU_GUARD = new KeyMapping(defaultKeyCode + "garou_guard",
             KeyConflictContext.IN_GAME, InputConstants.getKey(InputConstants.KEY_C, -1), CATEGORY);
+    /** Fire the technique in each quick slot (Alt+1..4); bound from the wheel by hovering one and pressing 1..4. */
+    public final KeyMapping[] QUICK_SLOTS = java.util.stream.IntStream.range(0, 4)
+            .mapToObj(slot -> new KeyMapping(defaultKeyCode + "quick_slot_" + (slot + 1), KeyConflictContext.IN_GAME,
+                    KeyModifier.ALT, InputConstants.getKey(InputConstants.KEY_1 + slot, -1), CATEGORY))
+            .toArray(KeyMapping[]::new);
 
 }
