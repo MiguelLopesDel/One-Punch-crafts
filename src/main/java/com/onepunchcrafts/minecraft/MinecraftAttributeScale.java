@@ -1,7 +1,7 @@
 package com.onepunchcrafts.minecraft;
 
 import com.onepunchcrafts.OnePunchCrafts;
-import com.onepunchcrafts.runtime.combat.BorosMitigationInterceptor;
+import com.onepunchcrafts.runtime.balance.AttributeBounds;
 import net.darkhax.attributefix.mixin.AccessorRangedAttribute;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.Attributes;
@@ -19,19 +19,17 @@ public final class MinecraftAttributeScale {
     private MinecraftAttributeScale() {}
 
     public static void applyRequiredBounds() {
-        // Character health scales require attribute bounds above the vanilla ceiling.
-        ensureMaximum(Attributes.MAX_HEALTH, Math.max(BorosMitigationInterceptor.MAX_HEALTH,
-                com.onepunchcrafts.runtime.combat.GarouMonsterizationRules.COSMIC_HEALTH), "minecraft:generic.max_health");
-        // Boros' attribute-based melee damage (100k base * up to 8x form scale).
-        ensureMaximum(Attributes.ATTACK_DAMAGE, 10_000_000.0, "minecraft:generic.attack_damage");
-        // Saitama/Boros adjustable knockback (up to 500, times Boros form scale).
-        ensureMaximum(Attributes.ATTACK_KNOCKBACK, 5_000.0, "minecraft:generic.attack_knockback");
-        // Knockback resistance dialled up to 500 (vanilla ceiling is 1.0).
-        ensureMaximum(Attributes.KNOCKBACK_RESISTANCE, 512.0, "minecraft:generic.knockback_resistance");
-        // Saitama's weight maps to Forge gravity (weight/10, up to 50; cap is 8).
-        ensureMaximum(ForgeMod.ENTITY_GRAVITY.get(), 64.0, "forge:entity_gravity");
-        // Boros' swim speed (up to 500, times form scale; Forge cap is 1024).
-        ensureMaximum(ForgeMod.SWIM_SPEED.get(), 5_000.0, "forge:swim_speed");
+        // values in AttributeBounds: the largest health and damage scales of the mod's characters
+        ensureMaximum(Attributes.MAX_HEALTH, AttributeBounds.maxHealth(), "minecraft:generic.max_health");
+        ensureMaximum(Attributes.ATTACK_DAMAGE, AttributeBounds.ATTACK_DAMAGE, "minecraft:generic.attack_damage");
+        ensureMaximum(Attributes.ATTACK_KNOCKBACK, AttributeBounds.ATTACK_KNOCKBACK, "minecraft:generic.attack_knockback");
+        ensureMaximum(Attributes.KNOCKBACK_RESISTANCE, AttributeBounds.KNOCKBACK_RESISTANCE, "minecraft:generic.knockback_resistance");
+        ensureMaximum(ForgeMod.ENTITY_GRAVITY.get(), AttributeBounds.ENTITY_GRAVITY, "forge:entity_gravity");
+        ensureMaximum(ForgeMod.SWIM_SPEED.get(), AttributeBounds.SWIM_SPEED, "forge:swim_speed");
+        // one line every start, raised or not, so a player's log shows the caps actually in force
+        OnePunchCrafts.LOGGER.info("OnePunchCrafts attribute caps: max_health={}, attack_damage={}, knockback_resistance={}",
+                ((RangedAttribute) Attributes.MAX_HEALTH).getMaxValue(), ((RangedAttribute) Attributes.ATTACK_DAMAGE).getMaxValue(),
+                ((RangedAttribute) Attributes.KNOCKBACK_RESISTANCE).getMaxValue());
     }
 
     static double requiredMaximum(double configuredMaximum, double domainMaximum) {
