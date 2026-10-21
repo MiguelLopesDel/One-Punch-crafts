@@ -46,6 +46,10 @@ public final class ShaderWarmup {
 
     @SubscribeEvent
     public static void onClientSetup(FMLClientSetupEvent event) {
+        // The render thread got its GL context before the mod loaded: give it a whole JNI table (LwjglJniTableFix).
+        if (com.onepunchcrafts.client.LwjglJniTableFix.needed())
+            event.enqueueWork(() -> OnePunchCrafts.LOGGER.info("[onepunchcrafts] render thread JNI table repaired: {}",
+                    com.onepunchcrafts.client.LwjglJniTableFix.repairCurrentThread()));
         // GLFW windows can only be made on the main thread; the compiling happens elsewhere
         event.enqueueWork(ShaderWarmup::start);
     }
@@ -91,6 +95,7 @@ public final class ShaderWarmup {
         OnePunchCrafts.LOGGER.info("[onepunchcrafts] warmed {} shader programs in the background in {} ms",
                 compiled, (System.nanoTime() - started) / 1_000_000);
     }
+
 
     /** A program as an EffectInstance builds it: its vertex and fragment sources. */
     private record Program(String name, String vertex, String fragment) {}

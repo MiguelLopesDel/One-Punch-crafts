@@ -100,6 +100,10 @@ public class OnePunchCrafts {
             );
 
     public OnePunchCrafts() {
+        // LWJGL 3.3.1 on Java 21+ copies a short JNI table per GL thread (see LwjglJniTableFix): fix the count before
+        // any of the mod's threads makes a GL context current.
+        if (net.minecraftforge.fml.loading.FMLEnvironment.dist.isClient() && com.onepunchcrafts.client.LwjglJniTableFix.needed())
+            LOGGER.info("[onepunchcrafts] LWJGL JNI table count fixed for Java 21+: {}", com.onepunchcrafts.client.LwjglJniTableFix.fixCount());
         OnePunchRuntime.register(SaitamaContent::register);
         OnePunchRuntime.register(BorosContent::register);
         OnePunchRuntime.register(GarouContent::register);
@@ -200,6 +204,7 @@ public class OnePunchCrafts {
         // AttributeFix applies its JSON during this lifecycle event. Queuing our
         // requirement makes it run afterwards without overwriting larger user values.
         event.enqueueWork(MinecraftAttributeScale::applyRequiredBounds);
+        event.enqueueWork(com.onepunchcrafts.compat.encounter.EncounterPlaybooks::registerInstalled);
     }
 
     // Add the example block item to the building blocks tab

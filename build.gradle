@@ -14,12 +14,22 @@ base {
     archivesName = mod_id
 }
 
-static def isJetBrainsRuntime() {
-    return System.getProperty('java.vm.vendor').contains('JetBrains')
+// Mojang ships Java 17 to end users in 1.18+, so your mod should target Java 17.
+// The JetBrains Runtime is a full JDK 17 that also allows enhanced class redefinition (DCEVM): changing
+// a running game's methods, fields, class hierarchy and interfaces through the debugger. Gradle downloads it
+// through foojay where it is missing, and the ForgeGradle runs use this toolchain.
+java.toolchain {
+    languageVersion = JavaLanguageVersion.of(17)
+    vendor = JvmVendorSpec.JETBRAINS
 }
 
-// Mojang ships Java 17 to end users in 1.18+, so your mod should target Java 17.
-java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+// HotswapAgent re-runs static initializers and similar after a redefinition; the runtime does the redefining.
+// The client runs load it from a fixed path, prepared by prepareHotswapAgent before they start.
+configurations {
+    // The agent jar is self-contained.
+    hotswapAgent { transitive = false }
+}
+def hotswapAgentJar = file("${buildDir}/hotswap/hotswap-agent.jar")
 
 println "Java: ${System.getProperty 'java.version'}, JVM: ${System.getProperty 'java.vm.version'} (${System.getProperty 'java.vendor'}), Arch: ${System.getProperty 'os.arch'}"
 minecraft {
@@ -95,10 +105,10 @@ minecraft {
             property 'mixin.env.remapRefMap', 'true'
             property 'mixin.env.refMapRemappingFile', "${projectDir}/build/createSrgToMcp/output.srg"
 
-            if (isJetBrainsRuntime()) {
-                jvmArgs '-XX:+AllowEnhancedClassRedefinition'
-                jvmArgs '-XX:HotswapAgent=fatjar'
-            }
+            // Unlimited hotswap with a debugger attached (the toolchain is the JetBrains Runtime).
+            jvmArgs '-XX:+AllowEnhancedClassRedefinition'
+            jvmArgs '-XX:HotswapAgent=external'
+            jvmArgs "-javaagent:${hotswapAgentJar.absolutePath}"
 
         }
 
@@ -178,6 +188,7 @@ repositories {
 //]
 
 dependencies {
+    hotswapAgent 'org.hotswapagent:hotswap-agent:2.0.3'
 //    configurations.implementation {
 //        if (!gradle.startParameter.taskNames.contains('runServer')) {
 //            excludedDependencies.each { dep ->
@@ -218,7 +229,6 @@ dependencies {
     implementation("com.eliotlash.mclib:mclib:20")
     implementation fg.deobf("curse.maven:distant-horizons-508933:7104610")
     implementation fg.deobf("curse.maven:chunky-485681:5320028")
-    implementation fg.deobf("nada:ArPhEx-5.0.2-forge-1.20.1:1")
     implementation fg.deobf("nada:Mini-bossBossBars1.20.11.0.141:1")
 //    implementation fg.deobf("nada:nyfsspiders-forge-1.20.1-2.1.1:1")
 //    implementation fg.deobf("juliand665:dynamic-fps:3.6.4")
@@ -239,6 +249,50 @@ dependencies {
     // For more info:
     // http://www.gradle.org/docs/current/userguide/artifact_dependencies_tutorial.html
     // http://www.gradle.org/docs/current/userguide/dependency_management.html
+}
+
+tasks.register('prepareHotswapAgent', Copy) {
+    from configurations.hotswapAgent
+    into hotswapAgentJar.parentFile
+    rename { hotswapAgentJar.name }
+}
+tasks.matching { it.name ==~ /(prepareRun|run)Client\d*/ }.configureEach { dependsOn 'prepareHotswapAgent' }
+// The development clients may run on a newer JetBrains Runtime (-PdevJava=21): its enhanced class redefinition is
+// maintained (the 17 line stopped at 17.0.14), so hotswap is steadier. The mod is still compiled for Java 17.
+if (project.hasProperty('devJava')) {
+    tasks.matching { it.name ==~ /runClient\d*/ }.configureEach { run ->
+        run.javaLauncher = javaToolchains.launcherFor {
+            languageVersion = JavaLanguageVersion.of(project.property('devJava') as int)
+            vendor = JvmVendorSpec.JETBRAINS
+        }
+    }
+}
+
+// On Java 21+, Forge's early loading screen runs a GL thread before any mod loads; LWJGL 3.3.1 gives it a short JNI
+// table and, with the debug port's JDWP agent, its end crashes the JVM (see LwjglJniTableFix). The mod cannot reach
+// that thread, so the screen is turned off for those runs and turned back on afterwards, only if it was us.
+def earlyWindowMark = '# onepunchcrafts: early window turned off for a Java 21+ development run'
+tasks.matching { it.name ==~ /runClient\d*/ }.configureEach { run ->
+    run.doFirst {
+        def config = file("${run.name == 'runClient2' ? 'run2' : 'run'}/config/fml.toml")
+        if (!config.exists()) return
+        def text = config.text
+        boolean newJava = project.hasProperty('devJava') && (project.property('devJava') as int) >= 21
+        if (newJava && text.contains('earlyWindowControl = true')) {
+            config.text = text.replace('earlyWindowControl = true', "earlyWindowControl = false\n${earlyWindowMark}")
+        } else if (!newJava && text.contains(earlyWindowMark)) {
+            config.text = text.replace("earlyWindowControl = false\n${earlyWindowMark}", 'earlyWindowControl = true')
+        }
+    }
+}
+
+// A debug port on this machine only, so changed classes can be pushed into the running game (tools/hotswap):
+// runClient on 5005, runClient2 on 5006. Pass -PnoHotswapPort when debugging a run from an IDE, which adds its own.
+tasks.matching { it.name ==~ /runClient\d*/ }.configureEach { run ->
+    if (project.hasProperty('noHotswapPort')) return
+    int port = (project.findProperty('hotswapPort') ?: '5005') as int
+    if (run.name == 'runClient2') port++
+    run.jvmArgs "-agentlib:jdwp=transport=dt_socket,server=y,suspend=n,address=127.0.0.1:${port}"
 }
 
 // This block of code expands all declared replace properties in the specified resource targets.
@@ -366,8 +420,10 @@ tasks.register('compileJavaIsolated', JavaCompile) {
     source = sourceSets.main.allJava
     classpath = sourceSets.main.compileClasspath
     destinationDirectory = layout.buildDirectory.dir('isolated-compile/classes')
+    // The same compiler as the game's build, so unchanged sources give identical classes (tools/hotswap compares them).
     javaCompiler = javaToolchains.compilerFor {
         languageVersion = JavaLanguageVersion.of(17)
+        vendor = JvmVendorSpec.JETBRAINS
     }
     options.encoding = 'UTF-8'
     options.release = 17
