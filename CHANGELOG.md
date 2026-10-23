@@ -1,5 +1,57 @@
 # Changelog
 
+## 1.4.0.0 — mudanças desde a 1.3.0.0
+
+### Garou
+
+- **Novo personagem jogável:** Garou, com estilo marcial próprio. Para escolher, use `/oneutil setisgarou true`.
+- Técnicas: Punho do Fluxo de Água, Punho Cortante do Redemoinho de Ferro, Punho Matador de Dragões Presas
+  Cruzadas, Ataque Instantâneo Matador de Deus e Adaptação de Combate.
+- Teclas próprias de combate: dash direcional, fixar alvo, perseguir, defesa com parry e ataque forte.
+- **Monstrificação:** o corpo evolui lutando contra oponentes fortes, em quatro estágios (transformação
+  parcial, carapaça, mutação alada e quatro braços). É possível voltar a um estágio já alcançado pela roda.
+  A partir do primeiro estágio, o Garou enxerga no escuro.
+- **Modo Terror Cósmico:** forma cósmica com cinemática de ascensão (pode ser pulada), voo e técnicas
+  exclusivas: Gravity Knuckle, Punho de Fissão Nuclear, Explosão de Raios Gama, Cosmic Ray Burst, Portal
+  Strike, Soco Sério copiado e Cosmic Calamity Combo. No sobrevivência, precisa ser despertada em luta.
+- O Punho do Fluxo de Água desvia golpes fortes demais para bloquear, se o parry for na hora certa.
+
+### Saitama
+
+- **Nova técnica: Virada de Mesa Séria**, na nova página "Série Séria" da roda. Segure `Z` para cravar os
+  dedos no chão: quanto mais tempo segurar, mais fundo (até 24 blocos). Ao soltar, um disco de 100 blocos
+  vira como uma mesa, com tudo o que está em cima, e os pedaços caem como entulho, acertando quem estiver
+  no caminho.
+- Velocidade Extrema refeita: atravessa terreno abrindo caminho e anda sobre a superfície de líquidos.
+- A vida do Saitama agora também é protegida contra mods que a alteram diretamente.
+
+### Boros
+
+- **Boros como chefe (NPC)**, com voo, agarrões, arremessos e as três formas. Invoque com o ovo gerador ou
+  `/summon onepunchcrafts:boros`.
+- Ele mede o oponente: contra quem é mais fraco, luta testando, com golpes mais legíveis que dá para
+  defender. Só contra um rival à altura usa tudo o que tem.
+- Contra o Saitama, só usa o Canhão Rugidor da Estrela em Colapso depois que a Explosão Meteórica não foi
+  suficiente, como no mangá.
+- Rebalanceado contra o Saitama: a energia funciona como uma segunda vida.
+- Sabe enfrentar chefes de outros mods pelas regras deles: Chaos Guardian (Draconic Evolution) e
+  Wroughtnaut (Mowzie's Mobs).
+
+### Roda de técnicas e controles
+
+- **Atalhos de técnica:** com a roda aberta, passe o mouse sobre uma técnica e aperte um número para
+  guardá-la; depois `Ctrl+1` a `Ctrl+4` usam a técnica na hora.
+- Opção "Roda: usar ao soltar" no menu `H`: a técnica escolhida é usada ao soltar a tecla da roda.
+- A roda não perde mais a escolha quando a tecla que a confirma é solta.
+- Nova barra de vida compacta.
+
+### Correções e melhorias
+
+- Efeitos de poção (como visão noturna) não somem mais ao trocar de dimensão.
+- Corrigido um crash do servidor durante a destruição de terreno de um soco.
+- A destruição de terreno só altera chunks carregados e foi otimizada.
+- Diversas melhorias de desempenho e estabilidade.
+
 ## 1.3.0.0 — mudanças desde a 1.2.0.0
 
 ### Novo seletor de técnicas
