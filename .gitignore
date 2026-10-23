@@ -38,3 +38,9 @@ forge*changelog.txt
 
 # python tool caches
 __pycache__/
+
+# local files that never belong in the repository: launcher logs pasted for debugging, tool state, and
+# the Moon panels a local resource pack calibration may leave in place (the mod ships none)
+/crash*.txt
+/.ai-memory.toml
+src/main/resources/assets/onepunchcrafts/garou_ascension/god_moon_panels.json
