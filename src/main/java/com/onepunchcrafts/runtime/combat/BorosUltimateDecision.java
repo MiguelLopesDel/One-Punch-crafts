@@ -7,6 +7,8 @@ package com.onepunchcrafts.runtime.combat;
  * - it is his last chance: he still has the cannon's minimum, but one more full rebuild would take him
  *   below it.
  * Low health alone means nothing while his energy can still rebuild him.
+ * Against Saitama he holds nothing back, but in the manga's order: the cannon comes once Meteoric Burst has
+ * been tried and has not been enough ({@link #allOut}), not the moment he sees him.
  */
 public final class BorosUltimateDecision {
     /** How far back he remembers what regrowing cost him, in seconds. */
@@ -40,6 +42,14 @@ public final class BorosUltimateDecision {
 
     public static boolean lastChance(double energy, double minimum, double maxHealth) {
         return energy >= minimum && energy - BorosRegeneration.cost(maxHealth) < minimum;
+    }
+
+    /** Ticks of Meteoric Burst against Saitama before he gives up on it and fires the cannon. */
+    public static final int BURST_BEFORE_CANNON = 200;
+
+    /** Against Saitama: in Meteoric Burst for a while already, the cannon not yet fired, and its energy in hand. */
+    public static boolean allOut(int form, boolean alreadyFired, long burstTicks, double energy, double minimum) {
+        return form == 2 && !alreadyFired && burstTicks >= BURST_BEFORE_CANNON && energy >= minimum;
     }
 
     public boolean fire(long tick, double energy, double minimum, double maxHealth) {

@@ -11,6 +11,10 @@ import com.onepunchcrafts.runtime.combat.BorosNpcRules.Situation;
 public final class BorosNpcArmoredBrain {
     private boolean irritated;
     public void irritated(boolean value){irritated=value;}
+    private boolean lenient;
+    private int openings;
+    /** Testing a lesser opponent: he answers only every other opening with a counter. */
+    public void lenient(boolean value){lenient=value;}
     public record Choice(Action action,boolean counter) {}
     private int barrage,nextScare=160,retreatAttempts,orbitSegments;
     private boolean tauntPending;
@@ -24,7 +28,7 @@ public final class BorosNpcArmoredBrain {
     public Action react(Situation s,boolean projectile) {
         if(!s.visible() || s.combatTicks()-lastDefense<14)return Action.IDLE;
         if(!(projectile || s.distance()<5.5 && (s.targetAttacking() || newHurt)))return Action.IDLE;
-        lastDefense=s.combatTicks();newHurt=false;counterReady=true;counterFollowUp=false;
+        lastDefense=s.combatTicks();newHurt=false;counterReady=!lenient || (++openings&1)==0;counterFollowUp=false;
         return (++variation%3)==0 && s.distance()<4.5?Action.GUARD:Action.SIDESTEP;
     }
     private Choice laughFromDistance(Situation s) {

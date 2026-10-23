@@ -52,4 +52,36 @@ public final class BorosNpcRules {
 
     public static double attack(int form) { return 100_000 * (form == 2 ? 8 : form == 1 ? 3 : 1); }
 
+    /**
+     * Extra ticks armored Boros holds a melee blow fully chambered before it lands, against an opponent he is only
+     * testing: the blow can be seen coming and parried on reaction. A rival, and the released forms, get none.
+     */
+    public static int windupHold(Action action, int form, BorosOpponentTier tier) {
+        if (form != 0 || !action.melee() || tier == BorosOpponentTier.RIVAL) return 0;
+        return tier == BorosOpponentTier.PREY ? 6 : 4;
+    }
+
+    /**
+     * Fastest he moves, in blocks per tick, at an opponent on the ground he is not fighting seriously: still faster
+     * than a running player, but no longer across any gap in a tick or two. Unbounded for a rival.
+     */
+    public static double restrainedSpeed(BorosOpponentTier tier) {
+        return tier == BorosOpponentTier.PREY ? .55 : tier == BorosOpponentTier.CONTENDER ? .9 : Double.POSITIVE_INFINITY;
+    }
+
+    /** The tick of the action's first contact. */
+    static int firstContact(Action action) { return action == Action.RUSH ? 3 : action.contact; }
+
+    /**
+     * The authored age of an action that holds its wind-up: it runs as written up to the tick before contact,
+     * stays there for {@code hold} ticks, then carries on. Everything timed by age (contact, recovery, the
+     * model's pose) shifts with it.
+     */
+    public static float authoredAge(Action action, float raw, int hold) {
+        if (hold <= 0) return raw;
+        int chambered = firstContact(action) - 1;
+        if (raw <= chambered) return raw;
+        return Math.max(chambered, raw - hold);
+    }
+
 }

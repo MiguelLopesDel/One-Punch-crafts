@@ -47,6 +47,9 @@ public final class BorosEntity extends Monster {
     private static final EntityDataAccessor<Integer> IMPACT_TARGET=SynchedEntityData.defineId(BorosEntity.class,EntityDataSerializers.INT);
     /** Game time he was last torn apart; clients play the burst and re-forming from it. */
     private static final EntityDataAccessor<Long> TORN_AT=SynchedEntityData.defineId(BorosEntity.class,EntityDataSerializers.LONG);
+    /** Ticks the current blow holds its wind-up (BorosNpcRules.windupHold); the model reads it too. */
+    private com.onepunchcrafts.runtime.combat.BorosOpponentTier opponentTier=com.onepunchcrafts.runtime.combat.BorosOpponentTier.RIVAL;
+    private static final EntityDataAccessor<Integer> HOLD=SynchedEntityData.defineId(BorosEntity.class,EntityDataSerializers.INT);
     private final BorosConfig energyRules=new BorosConfig();
     private final ServerBossEvent boss=new ServerBossEvent(Component.translatable("entity.onepunchcrafts.boros"),
             BossEvent.BossBarColor.PURPLE,BossEvent.BossBarOverlay.PROGRESS);
@@ -87,6 +90,8 @@ public final class BorosEntity extends Monster {
     private static final int CALM_AFTER_IDLE=1200;
     private int irritationThreshold(){return 2400+(int)Math.floorMod(getUUID().getLeastSignificantBits(),2401L);}
     private boolean ultimateUsed;
+    /** The tick he entered Meteoric Burst, while he is in it. */
+    private long burstSince=Long.MIN_VALUE;
     private int rebuildTicks;
     private com.onepunchcrafts.compat.encounter.EncounterOrders orders=com.onepunchcrafts.compat.encounter.EncounterOrders.FIGHT;
     /** Bosses a playbook told him to leave alone, until the given game time. */
@@ -176,7 +181,7 @@ public final class BorosEntity extends Monster {
     @Override protected void defineSynchedData() {
         super.defineSynchedData();entityData.define(FORM,0);entityData.define(ACTION,Action.IDLE.ordinal());
         entityData.define(ACTION_AT,0L);entityData.define(FLYING,false);entityData.define(ENERGY,BorosNpcRules.ENERGY);entityData.define(IMPACT_TARGET,-1);
-        entityData.define(TORN_AT,Long.MIN_VALUE/2);
+        entityData.define(TORN_AT,Long.MIN_VALUE/2);entityData.define(HOLD,0);
     }
     @Override protected void registerGoals() { }
     private final com.onepunchcrafts.runtime.combat.BorosGrappleEscape grappleEscape=new com.onepunchcrafts.runtime.combat.BorosGrappleEscape();
@@ -195,7 +200,9 @@ public final class BorosEntity extends Monster {
     public Action action() { return Action.values()[Mth.clamp(entityData.get(ACTION),0,Action.values().length-1)]; }
     /** Ticks since he was torn apart (negative before any tear); the rebuild animation runs while it is short. */
     public float tearAge(float partial) { return (float)(level().getGameTime()-entityData.get(TORN_AT))+partial; }
-    public float actionAge(float partial) { return (float)(level().getGameTime()-entityData.get(ACTION_AT))+partial; }
+    public float actionAge(float partial) {
+        return BorosNpcRules.authoredAge(action(),(float)(level().getGameTime()-entityData.get(ACTION_AT))+partial,entityData.get(HOLD));
+    }
     public boolean flying() { return entityData.get(FLYING); }
     public float energy() { return entityData.get(ENERGY); }
     private double lockedBeamRange;
@@ -448,8 +455,11 @@ public final class BorosEntity extends Monster {
         }
         // a strong opponent keeps the released forms relentless; weak ones wear the armored form's patience
         boolean strongOpponent=BorosNpcCombat.strong(target);
+        opponentTier=BorosNpcCombat.tier(target);
         if(!strongOpponent && ++weakCombatTicks>=irritationThreshold())irritated=true;
-        brain.relentless(strongOpponent);
+        // only a rival gets the released forms' relentless fight; lesser opponents are tested (BorosOpponentTier)
+        brain.relentless(opponentTier==com.onepunchcrafts.runtime.combat.BorosOpponentTier.RIVAL);
+        brain.restrained(opponentTier!=com.onepunchcrafts.runtime.combat.BorosOpponentTier.RIVAL);
         brain.irritated(irritated && !strongOpponent);
         if(carried==target && target.getVehicle()==this)targetVisible=true;
         else if(sightAge--<=0) { targetVisible=BorosNpcCombat.visible(this,target);sightAge=3; }
@@ -512,9 +522,10 @@ public final class BorosEntity extends Monster {
             cancelAction();meteoricApproved=true;begin(Action.METEORIC_BURST,target);
         }
         // The cannon is his last resort: losing, and one more rebuild would leave him unable to fire it. Against
-        // Saitama he holds nothing back, as in the manga: whenever he has the energy for it, he fires.
-        boolean allOut=com.onepunchcrafts.util.HelpUtility.isSaitamaServerSide(target)
-                && energy()>=BorosConfig.CSRC_MIN_ENERGY && action()!=Action.CSRC && targetVisible;
+        // Saitama he holds nothing back, but in the manga's order: once Meteoric Burst has not been enough.
+        boolean allOut=com.onepunchcrafts.util.HelpUtility.isSaitamaServerSide(target) && action()!=Action.CSRC && targetVisible
+                && com.onepunchcrafts.runtime.combat.BorosUltimateDecision.allOut(form(),ultimateUsed,
+                burstSince==Long.MIN_VALUE?0:tick-burstSince,energy(),BorosConfig.CSRC_MIN_ENERGY);
         if(allOut || form()>0 && !ultimateUsed && action()!=Action.CSRC && action()!=Action.BACKSTEP && barrage.quiet(tick) && targetVisible
                 && ultimate.fire(tick,energy(),BorosConfig.CSRC_MIN_ENERGY,getMaxHealth())) {
             cancelAction();ultimateApproved=true;begin(Action.CSRC,target);
@@ -626,6 +637,14 @@ public final class BorosEntity extends Monster {
     private void setAction(Action action) {
         if(action!=Action.GRAB_DRIVE)releaseCarry(false);
         entityData.set(ACTION,action.ordinal());entityData.set(ACTION_AT,level().getGameTime());
+        int hold=BorosNpcRules.windupHold(action,form(),opponentTier);
+        entityData.set(HOLD,hold);
+        // The tell of a held blow: a low whoosh and sparks at his chest as he winds up.
+        if(hold>0 && !level().isClientSide) {
+            level().playSound(null,blockPosition(),SoundEvents.TRIDENT_RIPTIDE_1,SoundSource.HOSTILE,.5f,.6f);
+            ((ServerLevel)level()).sendParticles(net.minecraft.core.particles.ParticleTypes.ELECTRIC_SPARK,
+                    getX(),getY()+getBbHeight()*.65,getZ(),10,.35,.25,.35,.05);
+        }
     }
     /** Once fired, the Collapsing Star Roaring Cannon runs to its end: only his death stops it. */
     private boolean casting(){return action()==Action.CSRC && isAlive() && !isRemoved();}
@@ -642,7 +661,10 @@ public final class BorosEntity extends Monster {
     }
     private void setForm(int form) { setForm(form,true); }
     private void setForm(int form,boolean effects) {
+        int before=form();
         entityData.set(FORM,Mth.clamp(form,0,2));
+        if(form()!=2)burstSince=Long.MIN_VALUE;
+        else if(before!=2)burstSince=level().getGameTime();
         getAttribute(Attributes.ATTACK_DAMAGE).setBaseValue(BorosNpcRules.attack(form()));
         getAttribute(Attributes.KNOCKBACK_RESISTANCE).setBaseValue(form()==2?.85:form()==1?.7:.55);
         setMaxUpStep(form()==2?3:2);
@@ -676,6 +698,8 @@ public final class BorosEntity extends Monster {
         var intent=brain.steer(action,age,form(),new BorosNpcBrain.V(to.x,to.y,to.z),
                 new BorosNpcBrain.V(observedTargetVelocity.x,observedTargetVelocity.y,observedTargetVelocity.z),flight);
         Vec3 desired=new Vec3(intent.x(),intent.y(),intent.z());
+        double cap=BorosNpcRules.restrainedSpeed(opponentTier);
+        if(target.onGround() && desired.length()>cap)desired=desired.normalize().scale(cap);
         if(action==Action.GRAB_DRIVE && carried!=null) {
             entityData.set(FLYING,true);setNoGravity(true);getNavigation().stop();
             setDeltaMovement(Vec3.ZERO);return;

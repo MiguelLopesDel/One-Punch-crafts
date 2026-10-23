@@ -38,6 +38,12 @@ public final class BorosNpcBrain {
      */
     private boolean relentless;
     public void relentless(boolean strongOpponent){relentless=strongOpponent;}
+    /**
+     * Facing an opponent he is only testing (BorosOpponentTier below RIVAL): a landed blow no longer flows straight
+     * into the next one, and the armored form counters only every other opening.
+     */
+    private boolean restrained;
+    public void restrained(boolean lesserOpponent){restrained=lesserOpponent;armored.lenient(lesserOpponent);}
     /** Armored Boros worn out by weak opponents: see BorosNpcArmoredBrain#irritated. */
     public void irritated(boolean irritated){armored.irritated(irritated);}
     public BorosNpcBrain(long seed){armored=new BorosNpcArmoredBrain(seed);orbitPhase=(mix(seed)>>>1)%1000*.01;earlyUltimate=(mix(seed)&1)==0;}
@@ -87,7 +93,7 @@ public final class BorosNpcBrain {
         if(action==Action.REGENERATE)return BorosNpcSurvival.REGEN_TICKS;
         // Confirmed strikes can flow into the next action once the authored recoil ends.
         // Whiffs retain full recovery, and rush keeps every authored contact.
-        return action.melee() && action!=Action.RUSH && resolvedAction==action && resolvedHit
+        return !restrained && action.melee() && action!=Action.RUSH && resolvedAction==action && resolvedHit
                 ?action.contact+2:action.duration;
     }
     private int lastGrab=-1000;

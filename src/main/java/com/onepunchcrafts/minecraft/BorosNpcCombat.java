@@ -66,6 +66,24 @@ public final class BorosNpcCombat {
         return target.getMaxHealth() >= STRONG_HEALTH;
     }
 
+    /** How seriously Boros fights this opponent (BorosOpponentTier). */
+    public static com.onepunchcrafts.runtime.combat.BorosOpponentTier tier(LivingEntity target) {
+        int garouStage = -1;
+        boolean rivalByNature = com.onepunchcrafts.compat.encounter.EncounterPlaybooks.find(target) != null, cosmic = false;
+        if (target instanceof net.minecraft.server.level.ServerPlayer player) {
+            var data = com.onepunchcrafts.util.HelpUtility.getSkillData(player);
+            rivalByNature |= com.onepunchcrafts.util.HelpUtility.isSaitamaServerSide(player)
+                    || data.getSkillPack() instanceof com.onepunchcrafts.common.skills.boros.BorosPack;
+            if (data.getPowerState().powerSetId().equals(com.onepunchcrafts.content.GarouContent.POWER_SET)) {
+                garouStage = com.onepunchcrafts.minecraft.GarouMonsterization.stage(player);
+                var tags = data.getPowerState().tags();
+                cosmic = tags.contains(com.onepunchcrafts.content.GarouContent.TAG_COSMIC)
+                        || tags.contains(com.onepunchcrafts.content.GarouContent.TAG_ASCENDING);
+            }
+        }
+        return com.onepunchcrafts.runtime.combat.BorosOpponentTier.of(rivalByNature, garouStage, cosmic, target.getMaxHealth());
+    }
+
     public static boolean visible(BorosEntity caster, LivingEntity target) {
         if (!BorosNpcTerrain.loadedArea(caster,new AABB(caster.getEyePosition(),target.getEyePosition()))) return false;
         return !LoadedRay.blocked((ServerLevel)caster.level(),new ClipContext(caster.getEyePosition(),target.getEyePosition(),
