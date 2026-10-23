@@ -186,10 +186,24 @@ class PowerEngineTest {
 
         var pages = registries.powerSets.require(SaitamaContent.POWER_SET).techniquePages();
 
-        assertEquals(2, pages.size());
+        assertEquals(3, pages.size());
         assertTrue(pages.stream().allMatch(page -> page.techniques().size() <= 8));
         assertEquals(List.of(SaitamaContent.WEAK_PUNCH, SaitamaContent.NORMAL_PUNCH,
                 SaitamaContent.SERIOUS_PUNCH), pages.get(0).techniques().subList(0, 3));
+    }
+
+    @Test
+    void theOrbitTableFlipIsOnlyOfferedInDevelopment() {
+        PowerRegistries release = new PowerRegistries();
+        SaitamaContent.register(release);
+        assertTrue(release.powerSets.require(SaitamaContent.POWER_SET).techniquePages().stream()
+                .noneMatch(page -> page.techniques().contains(SaitamaContent.ORBIT_TABLE_FLIP)));
+        assertFalse(release.techniques.ids().contains(SaitamaContent.ORBIT_TABLE_FLIP));
+
+        PowerRegistries development = new PowerRegistries();
+        SaitamaContent.register(development, true);
+        assertTrue(development.powerSets.require(SaitamaContent.POWER_SET).techniquePages().stream()
+                .anyMatch(page -> page.techniques().contains(SaitamaContent.ORBIT_TABLE_FLIP)));
     }
 
     @Test

@@ -579,6 +579,16 @@ public final class MinecraftExecutionSink implements PowerEngine.ExecutionSink {
                     actor.getLookAngle(), 2.0f, GarouVfxPacket.COSMIC_CALAMITY, 58));
             return;
         }
+        if (cue.equals(SaitamaContent.CUE_TABLE_FLIP)) {
+            // the grip: the slab grows while Z is held and is thrown when it is let go
+            TableFlipSystem.grip(actor, false);
+            return;
+        }
+        if (cue.equals(SaitamaContent.CUE_ORBIT_TABLE_FLIP)) {
+            // still in development: never thrown from a release jar, whatever sends the cue
+            TableFlipSystem.grip(actor, !net.minecraftforge.fml.loading.FMLEnvironment.production);
+            return;
+        }
         if (cue.equals(SaitamaContent.CUE_SERIOUS_WINDUP)) {
             HelpUtility.clientEffects(actor);
             SeriousPunchVfxPacket.broadcast(actor.serverLevel(), new SeriousPunchVfxPacket(

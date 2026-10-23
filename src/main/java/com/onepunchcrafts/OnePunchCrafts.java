@@ -104,7 +104,9 @@ public class OnePunchCrafts {
         // any of the mod's threads makes a GL context current.
         if (net.minecraftforge.fml.loading.FMLEnvironment.dist.isClient() && com.onepunchcrafts.client.LwjglJniTableFix.needed())
             LOGGER.info("[onepunchcrafts] LWJGL JNI table count fixed for Java 21+: {}", com.onepunchcrafts.client.LwjglJniTableFix.fixCount());
-        OnePunchRuntime.register(SaitamaContent::register);
+        // the orbit table flip is only offered in the development environment (runClient), not in a release jar
+        OnePunchRuntime.register(registries -> SaitamaContent.register(registries,
+                !net.minecraftforge.fml.loading.FMLEnvironment.production));
         OnePunchRuntime.register(BorosContent::register);
         OnePunchRuntime.register(GarouContent::register);
         IEventBus modEventBus = FMLJavaModLoadingContext.get().getModEventBus();

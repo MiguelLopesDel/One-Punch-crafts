@@ -93,6 +93,8 @@ public final class BalanceSheet {
         timelineAttacks(registries, SaitamaContent.POWER_SET, "saitama", attacks);
         timelineAttacks(registries, GarouContent.POWER_SET, "garou", attacks);
         garouCodeAttacks(registries, attacks);
+        attacks.add(strike(registries, "saitama", "skill.saitama.serious_table_flip", "Z", SaitamaContent.TABLE_FLIP_STRIKE, 1, null,
+                "por pedaço do chão que atravessa o alvo, no máximo um a cada meio segundo"));
         borosAttacks(attacks);
         return new Sheet(forms, attacks);
     }

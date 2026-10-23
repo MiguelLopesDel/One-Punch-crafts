@@ -316,6 +316,8 @@ tasks.named('processResources', ProcessResources).configure {
 
 // Example for how to get properties into the manifest for reading at runtime.
 tasks.named('jar', Jar).configure {
+    // the orbit table flip's dimension is a development-only feature (SaitamaContent, inDevelopment)
+    exclude 'data/onepunchcrafts/dimension/orbit.json', 'data/onepunchcrafts/dimension_type/orbit.json'
     manifest {
         attributes([
                 'Specification-Title'     : mod_id,

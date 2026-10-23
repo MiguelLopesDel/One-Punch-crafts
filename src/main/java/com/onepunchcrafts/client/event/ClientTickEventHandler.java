@@ -6,6 +6,9 @@ import com.onepunchcrafts.client.gui.CsrcOptionsScreen;
 import com.onepunchcrafts.client.gui.GuiDimension;
 import com.onepunchcrafts.client.gui.TechniqueWheelScreen;
 import com.onepunchcrafts.api.Id;
+import com.onepunchcrafts.content.SaitamaContent;
+import com.onepunchcrafts.network.packet.TableFlipReleasePacket;
+import net.minecraft.client.KeyMapping;
 import com.onepunchcrafts.client.input.TechniqueQuickSlotStore;
 import com.onepunchcrafts.client.input.TechniqueSelectorKeyState;
 import com.onepunchcrafts.client.power.TechniquePresentation;
@@ -100,12 +103,24 @@ public class ClientTickEventHandler {
         if (Keybinding.INSTANCE.SPECIAL_CHANGE_SKILL.consumeClick() && playerExist) {
             onKeySpecialChangePressed();
         }
+        // while a held technique is held, the key's repeats are not new presses, but they do show it is still down:
+        // under X11 each auto-repeat arrives as a release and a press, so isDown alone flickers off while held
+        boolean heldRepeated = false;
+        if (heldTechniqueKey != null) while (heldTechniqueKey.consumeClick()) heldRepeated = true;
         if (Keybinding.INSTANCE.USE_SPECIAL_SKILL.consumeClick() && playerExist) {
             managerAnimation(player);
             onKeySpecialSkillPressed();
         }
         for (int slot = 0; slot < Keybinding.INSTANCE.QUICK_SLOTS.length; slot++)
             if (Keybinding.INSTANCE.QUICK_SLOTS[slot].consumeClick() && playerExist) useQuickSlot(player, slot);
+        // a technique thrown on letting go of the key that started it (the Serious Table Flip)
+        // let go for a few ticks in a row: a key that flickers up for an instant while held is not a release
+        heldTechniqueUpTicks = heldTechniqueKey != null && !heldTechniqueKey.isDown() && !heldRepeated ? heldTechniqueUpTicks + 1 : 0;
+        if (heldTechniqueUpTicks >= RELEASE_TICKS) {
+            heldTechniqueKey = null;
+            heldTechniqueUpTicks = 0;
+            NetworkRegister.sendToServer(new TableFlipReleasePacket());
+        }
         if (Keybinding.INSTANCE.USE_FART.isDown() && playerExist) {
             NetworkRegister.sendToServer(new SeriousFartPacket());
         }
@@ -197,6 +212,7 @@ public class ClientTickEventHandler {
             PowerState state = HelpUtility.getSkillData(player).getPowerState();
             if (!state.powerSetId().equals(PowerState.NONE)) {
                 NetworkRegister.sendToServer(new ActivateTechniqueIntentPacket(state.abilities().selectedTechnique()));
+                holdIfCharged(state.abilities().selectedTechnique(), Keybinding.INSTANCE.USE_SPECIAL_SKILL);
                 return;
             }
         }
@@ -224,6 +240,16 @@ public class ClientTickEventHandler {
         }
         managerAnimation(player);
         NetworkRegister.sendToServer(new ActivateTechniqueIntentPacket(technique));
+        holdIfCharged(technique, Keybinding.INSTANCE.QUICK_SLOTS[slot]);
+    }
+
+    /** The key a held technique was started with, until it is let go. */
+    private static KeyMapping heldTechniqueKey;
+    private static int heldTechniqueUpTicks;
+    private static final int RELEASE_TICKS = 3;
+
+    private static void holdIfCharged(Id technique, KeyMapping key) {
+        if (SaitamaContent.SERIOUS_TABLE_FLIP.equals(technique) || SaitamaContent.ORBIT_TABLE_FLIP.equals(technique)) heldTechniqueKey = key;
     }
 
     private static void managerAnimation(LocalPlayer player) {

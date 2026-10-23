@@ -29,6 +29,9 @@ public final class SaitamaContent {
     public static final Id NORMAL_PUNCHES_IN_AREA = id("ability/normal_punches_in_area");
     public static final Id QUICK_BACKSTAB = id("ability/quick_backstab");
     public static final Id DASH = id("ability/dash");
+    public static final Id SERIOUS_TABLE_FLIP = id("ability/serious_table_flip");
+    /** The same grip, thrown so high the fall takes seven minutes (OrbitTableFlip). */
+    public static final Id ORBIT_TABLE_FLIP = id("ability/orbit_table_flip");
     public static final Id SERIOUS_FART = id("control/serious_fart");
     public static final Id SPEED = id("control/speed");
     public static final Id BREAK_BLOCKS = id("control/break_blocks_quickly");
@@ -59,6 +62,8 @@ public final class SaitamaContent {
     public static final Id NORMAL_BARRAGE_STRIKE = id("strike/normal_barrage");
     public static final Id SERIOUS_STRIKE = id("strike/serious_punch");
     public static final Id WEAKENING_STRIKE = id("strike/weakening_punch");
+    /** A piece of the flipped ground passing through someone. */
+    public static final Id TABLE_FLIP_STRIKE = id("strike/serious_table_flip");
 
     /** Marks a hit as part of a barrage: no per-hit knockback or explosion. */
     public static final Id TAG_BARRAGE_HIT = id("damage/barrage_hit");
@@ -73,6 +78,9 @@ public final class SaitamaContent {
     public static final Id CUE_SERIOUS_IMPACT = id("cue/serious_impact");
     public static final Id CUE_SERIOUS_AFTERMATH = id("cue/serious_aftermath");
     public static final Id CUE_DELAYED_EXPLOSION = id("cue/delayed_explosion");
+    /** The grip; holding Z and letting go is the TableFlipSystem's from there. */
+    public static final Id CUE_TABLE_FLIP = id("cue/serious_table_flip");
+    public static final Id CUE_ORBIT_TABLE_FLIP = id("cue/orbit_table_flip");
     public static final Id EFFECT_PUNCHED = id("effect/saitama_punched");
     public static final Id TIMELINE_QUICK_BACKSTAB = id("timeline/quick_backstab");
     public static final Id TIMELINE_NORMAL_PUNCHES_IN_AREA = id("timeline/normal_punches_in_area");
@@ -81,9 +89,15 @@ public final class SaitamaContent {
 
     private SaitamaContent() {}
 
-    public static void register(PowerRegistries registries) {
+    public static void register(PowerRegistries registries) { register(registries, false); }
+
+    /**
+     * @param inDevelopment techniques still being tried out (the orbit table flip) are only offered in the
+     *                      development environment
+     */
+    public static void register(PowerRegistries registries, boolean inDevelopment) {
         registerStrikes(registries);
-        registerTechniques(registries);
+        registerTechniques(registries, inDevelopment);
         registries.effects.register(EFFECT_PUNCHED, new EffectSpec(EFFECT_PUNCHED, 4, 0,
                 EffectSpec.StackPolicy.REFRESH, List.of(), List.of(),
                 List.of(new EffectSpec.Operation.Cue(CUE_DELAYED_EXPLOSION))));
@@ -100,6 +114,13 @@ public final class SaitamaContent {
                                 .at(0, new Timeline.Command.TeleportToTarget(Timeline.TargetRef.PRIMARY))
                                 .at(0, new Timeline.Command.StrikeTarget(NORMAL_STRIKE, Timeline.TargetRef.PRIMARY))
                                 .build())));
+        registries.abilities.register(SERIOUS_TABLE_FLIP, new DeclarativeAbility(SERIOUS_TABLE_FLIP, ignored -> Optional.empty(),
+                ignored -> new Ability.Activation.Scheduled(Timeline.builder(id("timeline/serious_table_flip"), 1)
+                        .cue(0, CUE_TABLE_FLIP).build())));
+        if (inDevelopment)
+            registries.abilities.register(ORBIT_TABLE_FLIP, new DeclarativeAbility(ORBIT_TABLE_FLIP, ignored -> Optional.empty(),
+                    ignored -> new Ability.Activation.Scheduled(Timeline.builder(id("timeline/orbit_table_flip"), 1)
+                            .cue(0, CUE_ORBIT_TABLE_FLIP).build())));
         registries.abilities.register(DASH, new DeclarativeAbility(DASH, ignored -> Optional.empty(),
                 ignored -> new Ability.Activation.Scheduled(Timeline.builder(id("timeline/dash"), 1)
                         .at(0, new Timeline.Command.Dash(30)).build())));
@@ -111,12 +132,13 @@ public final class SaitamaContent {
                 new PowerSetDefinition.TechniquePage("technique.page.combat", List.of(
                         WEAK_PUNCH, NORMAL_PUNCH, SERIOUS_PUNCH, WEAKENING_PUNCH,
                         QUICK_BACKSTAB, NORMAL_PUNCHES_IN_AREA, DASH, SERIOUS_FART)),
+                new PowerSetDefinition.TechniquePage("technique.page.serious", inDevelopment ? List.of(SERIOUS_TABLE_FLIP, ORBIT_TABLE_FLIP) : List.of(SERIOUS_TABLE_FLIP)),
                 new PowerSetDefinition.TechniquePage("technique.page.body", List.of(
                         SPEED, WEIGHT, KNOCKBACK_RESISTANCE, ATTACK_KNOCKBACK,
                         SWIM_SPEED, BREAK_BLOCKS, EXTREME_SPEED, EXTREME_JUMP)))));
     }
 
-    private static void registerTechniques(PowerRegistries registries) {
+    private static void registerTechniques(PowerRegistries registries, boolean inDevelopment) {
         registries.techniques.register(WEAK_PUNCH, Technique.combat(WEAK_PUNCH,
                 "skill.saitama.weak_punch", WEAK_PUNCH,
                 "technique.saitama.weak_punch.primary", "technique.saitama.weak_punch.active"));
@@ -136,6 +158,11 @@ public final class SaitamaContent {
                 "technique.saitama.normal_punches_in_area.active"));
         registries.techniques.register(DASH, Technique.cast(DASH,
                 "skill.saitama.dash", DASH, "technique.saitama.dash.active"));
+        registries.techniques.register(SERIOUS_TABLE_FLIP, Technique.cast(SERIOUS_TABLE_FLIP,
+                "skill.saitama.serious_table_flip", SERIOUS_TABLE_FLIP, "technique.saitama.serious_table_flip.active"));
+        if (inDevelopment)
+            registries.techniques.register(ORBIT_TABLE_FLIP, Technique.cast(ORBIT_TABLE_FLIP,
+                    "skill.saitama.orbit_table_flip", ORBIT_TABLE_FLIP, "technique.saitama.orbit_table_flip.active"));
         registries.techniques.register(SERIOUS_FART, Technique.toggle(SERIOUS_FART,
                 "skill.saitama.serious_fart", TAG_SERIOUS_FART, "technique.action.toggle"));
         registries.techniques.register(SPEED, Technique.adjustable(SPEED,
@@ -162,6 +189,8 @@ public final class SaitamaContent {
         registries.strikes.register(WEAK_STRIKE, strike(WEAK_STRIKE, DamageTier.ENHANCED, 100_000, false));
         registries.strikes.register(NORMAL_STRIKE, strike(NORMAL_STRIKE, DamageTier.DRAGON, 10_000_000, false));
         registries.strikes.register(WEAKENING_STRIKE, strike(WEAKENING_STRIKE, DamageTier.ENHANCED, 100, false));
+        // the ground itself, not his fist: no blow's blast, and it respects the target's invulnerability frames
+        registries.strikes.register(TABLE_FLIP_STRIKE, strike(TABLE_FLIP_STRIKE, DamageTier.ENHANCED, 400_000, false));
         registries.strikes.register(SERIOUS_STRIKE, strike(SERIOUS_STRIKE, DamageTier.SERIOUS, 1.0e16, true));
         // Barrage hit: same power as a normal punch, but it ignores i-frames so
         // every wave connects, and is tagged so the sink skips per-hit knockback

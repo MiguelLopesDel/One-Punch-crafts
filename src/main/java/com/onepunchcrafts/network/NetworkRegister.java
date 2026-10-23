@@ -204,6 +204,12 @@ public class NetworkRegister {
         INSTANCE.messageBuilder(GarouMonsterizationPacket.class, ++id, NetworkDirection.PLAY_TO_CLIENT)
                 .encoder(GarouMonsterizationPacket::encode).decoder(GarouMonsterizationPacket::new)
                 .consumerMainThread(GarouMonsterizationPacket::handle).add();
+        INSTANCE.messageBuilder(TableFlipPacket.class, ++id, NetworkDirection.PLAY_TO_CLIENT)
+                .encoder(TableFlipPacket::encode).decoder(TableFlipPacket::new)
+                .consumerMainThread(TableFlipPacket::handle).add();
+        INSTANCE.messageBuilder(TableFlipReleasePacket.class, ++id, NetworkDirection.PLAY_TO_SERVER)
+                .encoder(TableFlipReleasePacket::encode).decoder(TableFlipReleasePacket::new)
+                .consumerMainThread(TableFlipReleasePacket::handle).add();
     }
 
     public static void sendToTrackingAndSelf(ServerPlayer player, Object msg) {
