@@ -122,6 +122,15 @@ minecraft {
             args '--username', 'Player2'
         }
 
+        // The same client on a discrete NVIDIA GPU (PRIME render offload) instead of the integrated one, to check
+        // the mod there: `runClientNvidia`. The log's "OpenGL Renderer" line (Embeddium) names the GPU in use.
+        clientNvidia {
+            parent minecraft.runs.client
+            environment '__NV_PRIME_RENDER_OFFLOAD', '1'
+            environment '__GLX_VENDOR_LIBRARY_NAME', 'nvidia'
+            environment '__VK_LAYER_NV_optimus', 'NVIDIA_only'
+        }
+
         server {
             property 'forge.enabledGameTestNamespaces', mod_id
             args '--nogui'
@@ -256,11 +265,11 @@ tasks.register('prepareHotswapAgent', Copy) {
     into hotswapAgentJar.parentFile
     rename { hotswapAgentJar.name }
 }
-tasks.matching { it.name ==~ /(prepareRun|run)Client\d*/ }.configureEach { dependsOn 'prepareHotswapAgent' }
+tasks.matching { it.name ==~ /(prepareRun|run)Client(\d*|Nvidia)/ }.configureEach { dependsOn 'prepareHotswapAgent' }
 // The development clients may run on a newer JetBrains Runtime (-PdevJava=21): its enhanced class redefinition is
 // maintained (the 17 line stopped at 17.0.14), so hotswap is steadier. The mod is still compiled for Java 17.
 if (project.hasProperty('devJava')) {
-    tasks.matching { it.name ==~ /runClient\d*/ }.configureEach { run ->
+    tasks.matching { it.name ==~ /runClient(\d*|Nvidia)/ }.configureEach { run ->
         run.javaLauncher = javaToolchains.launcherFor {
             languageVersion = JavaLanguageVersion.of(project.property('devJava') as int)
             vendor = JvmVendorSpec.JETBRAINS
@@ -272,7 +281,7 @@ if (project.hasProperty('devJava')) {
 // table and, with the debug port's JDWP agent, its end crashes the JVM (see LwjglJniTableFix). The mod cannot reach
 // that thread, so the screen is turned off for those runs and turned back on afterwards, only if it was us.
 def earlyWindowMark = '# onepunchcrafts: early window turned off for a Java 21+ development run'
-tasks.matching { it.name ==~ /runClient\d*/ }.configureEach { run ->
+tasks.matching { it.name ==~ /runClient(\d*|Nvidia)/ }.configureEach { run ->
     run.doFirst {
         def config = file("${run.name == 'runClient2' ? 'run2' : 'run'}/config/fml.toml")
         if (!config.exists()) return
@@ -288,7 +297,7 @@ tasks.matching { it.name ==~ /runClient\d*/ }.configureEach { run ->
 
 // A debug port on this machine only, so changed classes can be pushed into the running game (tools/hotswap):
 // runClient on 5005, runClient2 on 5006. Pass -PnoHotswapPort when debugging a run from an IDE, which adds its own.
-tasks.matching { it.name ==~ /runClient\d*/ }.configureEach { run ->
+tasks.matching { it.name ==~ /runClient(\d*|Nvidia)/ }.configureEach { run ->
     if (project.hasProperty('noHotswapPort')) return
     int port = (project.findProperty('hotswapPort') ?: '5005') as int
     if (run.name == 'runClient2') port++
