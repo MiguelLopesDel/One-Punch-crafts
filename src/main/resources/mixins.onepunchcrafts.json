@@ -9,7 +9,6 @@
     "MixinSaitamaExtremeMove",
     "MixinBorosFlightMove",
     "LivingEntityHealthAccessor",
-    "CombatTrackerAccessor",
     "MixinSaitamaSynchedHealth",
     "MixinPlayer",
     "MixinSaitamaDirectDeath",

@@ -45,7 +45,7 @@ public final class GarouCombatSystem {
         final com.onepunchcrafts.runtime.combat.GarouAdaptationState adaptation =
                 new com.onepunchcrafts.runtime.combat.GarouAdaptationState();
         int sequence = -1, flags, airJumpsUsed;
-        long heavyAt=Long.MAX_VALUE, heavyReadyAt=Long.MIN_VALUE;
+        long heavyAt=Long.MAX_VALUE, heavyReadyAt=Long.MIN_VALUE, heavyAgainAt=Long.MIN_VALUE;
         long lastInput, lastDash = Long.MIN_VALUE, pursuitUntil, parriedUntil;
         UUID target, exchangeTarget, pendingTarget;
         com.onepunchcrafts.api.Id pendingStrike;
@@ -114,7 +114,6 @@ public final class GarouCombatSystem {
         if (to.lengthSqr() < 1e-6) return false;
         Vec3 facing = player.getLookAngle().multiply(1, 0, 1).normalize();
         if (facing.dot(to.normalize()) < 0.2) return false;
-        GarouMonsterization.parried(player, source);
         GarouMonsterization.pressure(player, attacker, event.getAmount());
         GarouMonsterization.response(player, attacker);
         event.setAmount(0);
@@ -176,12 +175,14 @@ public final class GarouCombatSystem {
             session.pursuitUntil=0;
             player.connection.send(new ClientboundSetEntityMotionPacket(player));
         }
-        if ((flags & HEAVY_ATTACK)!=0 && now>=session.heavyReadyAt && !session.state.dashing(now)
+        if ((flags & HEAVY_ATTACK)!=0 && now>=session.heavyReadyAt && now>=session.heavyAgainAt && !session.state.dashing(now)
                 && (flags & (DASH | PURSUE | AIR_JUMP))==0) {
             // garou_cross reaches full extension at 0.28 seconds (about six ticks).
             cancelBasic(player, session);
             session.heavyAt=now+6;
             session.heavyReadyAt=now+10;
+            // a committed blow, not a spammable one: the basic string stays the steady offense
+            session.heavyAgainAt=now+20;
             session.pursuitUntil=0;
             session.state.setGuard(false,now);
             session.guardNeedsRelease=true;
@@ -630,7 +631,7 @@ public final class GarouCombatSystem {
         LivingEntity target = target(player, session);
         session.lastTargetId = target == null ? -1 : target.getId();
         NetworkRegister.sendToPlayer(player, new GarouCombatStatusPacket(session.lastTargetId, session.state.guardHeld(),
-                session.state.canParry(now) ? (int) (session.state.guardStartedAt() + 3 - now) : 0,
+                session.state.canParry(now) ? (int) (session.state.parryStartedAt() + GarouCombatState.PERFECT_PARRY_TICKS - now) : 0,
                 session.flightActive, session.state.dashing(now) || now < session.pursuitUntil, GodSlayerHold.isHeld(player),
                 session.flightActive ? session.previousNoGravity : player.isNoGravity(),
                 !cosmic(player) && !GarouMonsterization.winged(player) && session.flightActive
@@ -674,7 +675,8 @@ public final class GarouCombatSystem {
         String pattern = strike == null ? source.typeHolder().unwrapKey().map(key -> key.location().toString())
                 .orElse(source.getMsgId()) : strike.strikeId().toString();
         int before = session.adaptation.progress(attacker.getUUID(), pattern, now);
-        boolean learned = readable && withinPower && session.adaptation.observe(attacker.getUUID(), pattern, now);
+        // Reading is technique, not strength: Garou learns any readable blow, even one he could never withstand.
+        boolean learned = readable && session.adaptation.observe(attacker.getUUID(), pattern, now);
         int progress = session.adaptation.progress(attacker.getUUID(), pattern, now);
         if (progress > before) {
             player.displayClientMessage(net.minecraft.network.chat.Component.translatable(
@@ -683,14 +685,18 @@ public final class GarouCombatSystem {
                     SoundSource.PLAYERS, 0.2f, 0.7f + progress * 0.25f);
         }
         if (!session.state.guardHeld()) return;
-        boolean perfect = session.state.canParry(now, learned ? 2 : 0) && withinPower;
+        boolean timed = session.state.canParry(now, learned ? 3 : 0);
+        boolean perfect = timed && withinPower;
+        if (timed && !withinPower && readable) {
+            redirect(event, player, session, attacker, now, learned);
+            return;
+        }
         if (perfect) {
             session.adaptation.openCounter(attacker.getUUID(), now);
             player.displayClientMessage(net.minecraft.network.chat.Component.translatable(learned
                     ? "technique.garou.adaptation.counter" : "combat.garou.parried"), true);
         }
         if (perfect) {
-            GarouMonsterization.parried(player, source);
             GarouMonsterization.pressure(player, attacker, event.getAmount());
             GarouMonsterization.response(player, attacker);
             event.setAmount(0);
@@ -721,6 +727,33 @@ public final class GarouCombatSystem {
                 player.displayClientMessage(net.minecraft.network.chat.Component.translatable("combat.garou.braced"), true);
             }
         }
+    }
+
+    /**
+     * A blow too strong to stop, parried on time: Flowing Water turns it aside. Part of it still lands
+     * (GarouCombatState.redirectedDamage) and Garou slides back with it; once the pattern is read, it also opens
+     * the counter. Weathering a blow beyond his strength drives his monsterization twice as hard.
+     */
+    private static void redirect(LivingHurtEvent event, ServerPlayer player, Session session, LivingEntity attacker,
+                                 long now, boolean learned) {
+        float amount = event.getAmount();
+        event.setAmount((float) GarouCombatState.redirectedDamage(amount, player.getMaxHealth()));
+        session.state.consumeParry();
+        GarouMonsterization.pressure(player, attacker, amount);
+        GarouMonsterization.response(player, attacker, 6);
+        if (learned) session.adaptation.openCounter(attacker.getUUID(), now);
+        player.displayClientMessage(net.minecraft.network.chat.Component.translatable(learned
+                ? "technique.garou.adaptation.counter" : "combat.garou.redirected"), true);
+        // Vanilla knockback pushes away from the passed vector: from Garou toward the attacker.
+        player.knockback(1.2, attacker.getX() - player.getX(), attacker.getZ() - player.getZ());
+        player.hurtMarked = true;
+        GarouAnimation.play(player, "garou_flowing_water", 12);
+        com.onepunchcrafts.network.packet.GarouVfxPacket.broadcast(player.serverLevel(),
+                new com.onepunchcrafts.network.packet.GarouVfxPacket(player.getId(), player.getEyePosition(),
+                        player.getLookAngle(), 1, com.onepunchcrafts.network.packet.GarouVfxPacket.MARTIAL_FLOW, 12));
+        player.serverLevel().sendParticles(ParticleTypes.SWEEP_ATTACK, player.getX(), player.getEyeY() - 0.3, player.getZ(),
+                2, 0.3, 0.2, 0.3, 0);
+        player.serverLevel().playSound(null, player.blockPosition(), SoundEvents.PLAYER_ATTACK_SWEEP, SoundSource.PLAYERS, 0.6f, 0.7f);
     }
 
     @SubscribeEvent

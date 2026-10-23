@@ -12,6 +12,8 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.DamageTypeTags;
 import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraftforge.event.entity.living.LivingDamageEvent;
 import net.minecraftforge.event.entity.living.LivingHurtEvent;
@@ -31,9 +33,10 @@ import java.util.WeakHashMap;
 public final class GarouMonsterization {
     private static final String KEY = "onepunchcrafts:garou_evolution";
     private static final Map<ServerPlayer, Combat> COMBAT = new WeakHashMap<>();
+    /** One opponent's fight (GarouEncounterRules): when it began, the last blow traded, struck and counted. */
     private static final class Encounter {
-        long first, threat, response = Long.MIN_VALUE / 2;
-        Encounter(long now) { first = now; threat = Long.MIN_VALUE / 2; }
+        long first, last, threat = Long.MIN_VALUE / 2, response = Long.MIN_VALUE / 2;
+        Encounter(long now) { first = last = now; }
     }
     private static final class Combat {
         final Map<UUID, Encounter> encounters = new LinkedHashMap<>();
@@ -58,7 +61,19 @@ public final class GarouMonsterization {
     public static int progress(ServerPlayer player) {
         return Math.max(0, Math.min(GarouMonsterizationRules.MAX_PROGRESS, data(player).getInt("progress")));
     }
-    public static int stage(ServerPlayer player) { return GarouMonsterizationRules.stage(progress(player)); }
+    /** The highest stage the earned progress has reached. */
+    public static int reached(ServerPlayer player) { return GarouMonsterizationRules.stage(progress(player)); }
+    /**
+     * The stage Garou is in: the one he chose among those he has reached (the wheel entry), or the highest when he
+     * has not chosen one. Choosing a lower stage keeps the progress he earned.
+     */
+    public static int stage(ServerPlayer player) {
+        int reached = reached(player);
+        CompoundTag data = data(player);
+        return data.contains("chosen") ? Math.min(reached, Math.max(0, data.getInt("chosen"))) : reached;
+    }
+    /** Back to following the highest reached stage. */
+    private static void followReached(ServerPlayer player) { data(player).remove("chosen"); }
     public static boolean winged(ServerPlayer player) { return garou(player) && !cosmic(player) && stage(player) >= 3; }
 
     private static boolean validOpponent(ServerPlayer player, LivingEntity target) {
@@ -73,23 +88,22 @@ public final class GarouMonsterization {
         long now = player.serverLevel().getGameTime();
         Encounter result = combat.encounters.get(target.getUUID());
         if (result == null) {
-            if (combat.encounters.size() >= 8) combat.encounters.remove(combat.encounters.keySet().iterator().next());
+            if (combat.encounters.size() >= 16) combat.encounters.remove(combat.encounters.keySet().iterator().next());
             result = new Encounter(now);
             combat.encounters.put(target.getUUID(), result);
         }
+        result.last = now;
         return result;
     }
 
-    private static boolean inCombat(ServerPlayer player) {
-        return ((com.onepunchcrafts.common.mixin.CombatTrackerAccessor) player.getCombatTracker()).onePunchCrafts$inCombat();
-    }
-
-    /**
-     * A blow Garou parried or deflected never reaches vanilla's combat tracker, as its damage event is canceled:
-     * record it as a blow of no damage, so a fight of parries still counts as a fight.
-     */
-    public static void parried(ServerPlayer player, DamageSource source) {
-        player.getCombatTracker().recordDamage(source, 0);
+    /** Ends the fights whose opponent is gone, has left the 100-block diameter or traded no blow for a minute. */
+    private static void forgetEnded(ServerPlayer player, Combat combat, long now) {
+        combat.encounters.entrySet().removeIf(entry -> {
+            var entity = player.serverLevel().getEntity(entry.getKey());
+            double distance = entity instanceof LivingEntity living && living.isAlive()
+                    ? Math.sqrt(player.distanceToSqr(living)) : Double.NaN;
+            return com.onepunchcrafts.runtime.combat.GarouEncounterRules.over(now, entry.getValue().last, distance);
+        });
     }
 
     /** A survived, meaningful hit or deliberate defense establishes pressure from this opponent. */
@@ -112,22 +126,25 @@ public final class GarouMonsterization {
         return attacker.getMaxHealth() >= 100;
     }
 
-    /** Effective responses advance evolution only after this opponent has actually threatened Garou. */
-    public static void response(ServerPlayer player, LivingEntity target) {
+    /** A blow of Garou's advances evolution once this opponent has struck him within the last minute. */
+    public static void response(ServerPlayer player, LivingEntity target) { response(player, target, 3); }
+
+    /** As above, worth {@code gain} progress: a blow beyond Garou's strength weathered on time is worth more. */
+    public static void response(ServerPlayer player, LivingEntity target, int gain) {
         if (!garou(player) || cosmic(player) || !player.isAlive() || player.isCreative()
                 || !validOpponent(player, target) || HelpUtility.isSaitamaServerSide(target)) return;
         Encounter e = encounter(player, target);
         long now = player.serverLevel().getGameTime();
-        if (now - e.first < 40 || now - e.threat > 200 || now - e.response < 12) return;
+        if (!com.onepunchcrafts.runtime.combat.GarouEncounterRules.counts(now, e.first, e.threat, e.response)) return;
         e.response = now;
-        int oldStage = stage(player);
-        data(player).putInt("progress", Math.min(GarouMonsterizationRules.MAX_PROGRESS, progress(player) + 3));
-        if (stage(player) != oldStage) {
+        int oldStage = reached(player);
+        data(player).putInt("progress", Math.min(GarouMonsterizationRules.MAX_PROGRESS, progress(player) + gain));
+        if (reached(player) != oldStage) {
             // No health refill and no interruption of the player's current attack or defense.
             GarouVfxPacket.broadcast(player.serverLevel(), new GarouVfxPacket(player.getId(), player.position(),
                     player.getLookAngle(), 1, GarouVfxPacket.MONSTERIZE, 20));
             player.displayClientMessage(Component.translatable("technique.garou.monsterization.evolved",
-                    Component.translatable("hud.onepunchcrafts.garou.monster.stage." + stage(player))), true);
+                    Component.translatable("hud.onepunchcrafts.garou.monster.stage." + reached(player))), true);
         }
         sync(player);
     }
@@ -137,11 +154,25 @@ public final class GarouMonsterization {
         if (requestedStage < 1 || requestedStage > 4) throw new IllegalArgumentException("Invalid monster stage");
         if (!garou(player)) return;
         data(player).putInt("progress", Math.max(progress(player), GarouMonsterizationRules.threshold(requestedStage)));
+        followReached(player);
         COMBAT.computeIfAbsent(player, ignored -> new Combat()).projectedStage = -1;
         tick(player);
     }
 
-    /** The wheel entry is a progress readout; creative mode can inspect each physical stage. */
+    /** Puts Garou at exactly this physical stage (0 is human), lowering earned progress if needed. */
+    public static void set(ServerPlayer player, int stage) {
+        if (stage < 0 || stage > 4) throw new IllegalArgumentException("Invalid monster stage");
+        if (!garou(player)) return;
+        data(player).putInt("progress", GarouMonsterizationRules.threshold(stage));
+        followReached(player);
+        COMBAT.computeIfAbsent(player, ignored -> new Combat()).projectedStage = -1;
+        tick(player);
+    }
+
+    /**
+     * The wheel entry steps through the stages: in creative through all of them (setting the progress to each), in
+     * survival through those already reached (human included), back round to the highest, keeping the progress.
+     */
     public static void activate(ServerPlayer player) {
         if (!garou(player)) return;
         if (cosmic(player)) {
@@ -151,7 +182,13 @@ public final class GarouMonsterization {
         if (player.isCreative()) {
             int next = (stage(player) + 1) % 5;
             data(player).putInt("progress", GarouMonsterizationRules.threshold(next));
-            sync(player);
+            followReached(player);
+            tick(player);
+        } else if (reached(player) > 0) {
+            int next = (stage(player) + 1) % (reached(player) + 1);
+            if (next == reached(player)) followReached(player);
+            else data(player).putInt("chosen", next);
+            tick(player);
         }
         player.displayClientMessage(Component.translatable("technique.garou.monsterization.progress",
                 Component.translatable("hud.onepunchcrafts.garou.monster.stage." + stage(player)),
@@ -162,10 +199,10 @@ public final class GarouMonsterization {
         if (!garou(player)) { clear(player); return; }
         Combat combat = COMBAT.computeIfAbsent(player, ignored -> new Combat());
         long now = player.serverLevel().getGameTime();
-        // Encounters last as long as vanilla's combat state: once out of combat, the next fight starts over.
-        if (!inCombat(player)) combat.encounters.clear();
+        if (now % 20 == 0) forgetEnded(player, combat, now);
         int stage = stage(player);
         boolean cosmic = cosmic(player);
+        nightVision(player, cosmic || stage >= 1);
         // Migrate an old timed buff without letting its expiration remove our independent form tags.
         var state = HelpUtility.getSkillData(player).getPowerState();
         state.effects().remove(GarouContent.EFFECT_MONSTERIZATION, ignored -> {});
@@ -248,7 +285,20 @@ public final class GarouMonsterization {
         if (includeState) NetworkRegister.sendToPlayer(player, new PowerStateSnapshotPacket(PowerStateCodec.encode(
                 HelpUtility.getSkillData(player).getPowerState())));
     }
+    /**
+     * A monster's senses: from the first stage on, Garou sees in the dark. Ours is the only infinite night
+     * vision at amplifier 0 (Saitama's is 255), so a potion or another power's is never taken away.
+     */
+    private static void nightVision(ServerPlayer player, boolean sees) {
+        MobEffectInstance current = player.getEffect(MobEffects.NIGHT_VISION);
+        boolean ours = current != null && current.isInfiniteDuration() && current.getAmplifier() == 0;
+        if (sees && current == null)
+            player.addEffect(new MobEffectInstance(MobEffects.NIGHT_VISION, MobEffectInstance.INFINITE_DURATION, 0, false, false, false));
+        else if (!sees && ours) player.removeEffect(MobEffects.NIGHT_VISION);
+    }
+
     public static void clear(ServerPlayer player) {
+        nightVision(player, false);
         if (COMBAT.remove(player) != null) {
             setTags(player, 0, false);
             NetworkRegister.sendToTrackingAndSelf(player,

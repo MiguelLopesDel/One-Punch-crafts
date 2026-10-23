@@ -4,7 +4,10 @@ package com.onepunchcrafts.runtime.combat;
 public final class GarouCombatState {
     public static final long DASH_DURATION_TICKS = 6;
     public static final long HOVER_DURATION_TICKS = 12;
-    public static final long PERFECT_PARRY_TICKS = 3;
+    /** A quarter second from the press: long enough to react to a telegraphed blow, not to guess at one. */
+    public static final long PERFECT_PARRY_TICKS = 5;
+    /** After a window that caught nothing, a new press arms only this long after it closed: tapping is not timing. */
+    public static final long PARRY_REARM_TICKS = 6;
 
     private boolean dashStarted;
     private long dashStartedAt;
@@ -50,12 +53,21 @@ public final class GarouCombatState {
         return dashDirection;
     }
 
-    /** Updates guard state; only a rising edge opens a new perfect-parry window. */
+    /**
+     * Updates guard state; only a rising edge opens a new perfect-parry window, and not one pressed too soon after
+     * a window that caught nothing.
+     */
     public void setGuard(boolean held, long now) {
         if (held && !guardHeld) {
+            boolean missed = parryWindowStarted
+                    && now < saturatedAdd(parryStartedAt, PERFECT_PARRY_TICKS + PARRY_REARM_TICKS);
             guardStartedAt = now;
-            parryStartedAt = now;
-            parryWindowStarted = true;
+            if (!missed) {
+                parryStartedAt = now;
+                parryWindowStarted = true;
+            } else {
+                parryWindowStarted = false;
+            }
         }
         guardHeld = held;
     }
@@ -76,6 +88,19 @@ public final class GarouCombatState {
     public boolean canParry(long now, int extraTicks) {
         return guardHeld && parryWindowStarted && now >= parryStartedAt
                 && now < saturatedAdd(parryStartedAt, PERFECT_PARRY_TICKS + extraTicks);
+    }
+
+    /** Share of an overpowering blow that still lands when Garou redirects it, as Flowing Water does. */
+    public static final double REDIRECT_TAKEN = 0.3;
+    /** A redirected blow never takes more than this share of Garou's maximum health. */
+    public static final double REDIRECT_CEILING = 0.5;
+
+    /**
+     * What an overpowering blow, parried on time, still deals: the style turns the force aside instead of
+     * meeting it, so strength is not required, but part of it always lands.
+     */
+    public static double redirectedDamage(double amount, double maxHealth) {
+        return Math.min(amount * REDIRECT_TAKEN, maxHealth * REDIRECT_CEILING);
     }
 
     /** A successful parry consumes this press's perfect window. */

@@ -45,8 +45,8 @@ class GarouCombatStateTest {
         assertTrue(state.guardHeld());
         assertEquals(20, state.guardStartedAt());
         assertTrue(state.canParry(20));
-        assertTrue(state.canParry(22));
-        assertFalse(state.canParry(23));
+        assertTrue(state.canParry(24));
+        assertFalse(state.canParry(25));
 
         state.setGuard(true, 30);
         assertEquals(20, state.guardStartedAt());
@@ -55,8 +55,24 @@ class GarouCombatStateTest {
         state.setGuard(false, 31);
         state.setGuard(true, 32);
         assertEquals(32, state.guardStartedAt());
-        assertTrue(state.canParry(34));
-        assertFalse(state.canParry(35));
+        assertTrue(state.canParry(36));
+        assertFalse(state.canParry(37));
+    }
+
+    @Test
+    void tappingAfterAMissedWindowDoesNotReopenIt() {
+        GarouCombatState state = new GarouCombatState();
+        state.setGuard(true, 20);
+        state.setGuard(false, 22);
+        state.setGuard(true, 24);
+        assertFalse(state.canParry(24), "pressed again before the missed window had rested");
+        state.setGuard(false, 26);
+        state.setGuard(true, 31);
+        assertTrue(state.canParry(31), "rested: the press arms again");
+        state.consumeParry();
+        state.setGuard(false, 32);
+        state.setGuard(true, 33);
+        assertTrue(state.canParry(33), "a window that caught a blow re-arms at once");
     }
 
     @Test
@@ -87,5 +103,11 @@ class GarouCombatStateTest {
         assertFalse(state.canParry(1));
         assertFalse(state.hovering(1));
         assertEquals(0.0f, state.dashDirection().forward());
+    }
+
+    @Test
+    void aRedirectedBlowAlwaysLandsInPartButNeverKillsOnItsOwn() {
+        assertEquals(150_000, GarouCombatState.redirectedDamage(500_000, 8_000_000), 1e-6);
+        assertEquals(100_000, GarouCombatState.redirectedDamage(2_400_000, 200_000), 1e-6);
     }
 }
