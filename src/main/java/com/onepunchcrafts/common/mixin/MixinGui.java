@@ -27,10 +27,10 @@ public abstract class MixinGui {
 
     /**
      * @author OnePunchCrafts
-     * @reason Otimizar renderização de corações para valores altos de vida (Boros Pack)
+     * @reason Bound heart rendering for large health values; keep public visibility for widened targets.
      */
     @Overwrite
-    protected void renderHearts(GuiGraphics pGuiGraphics, Player pPlayer, int pX, int pY, int pHeight, int pOffsetHeartIndex, float pMaxHealth, int invalid, int pDisplayHealth, int pAbsorptionAmount, boolean pRenderHighlight) {
+    public void renderHearts(GuiGraphics pGuiGraphics, Player pPlayer, int pX, int pY, int pHeight, int pOffsetHeartIndex, float pMaxHealth, int invalid, int pDisplayHealth, int pAbsorptionAmount, boolean pRenderHighlight) {
         float pCurrentHealth = pPlayer.getHealth();
         Gui.HeartType gui$hearttype = Gui.HeartType.forPlayer(pPlayer);
         int i = 9 * (pPlayer.level().getLevelData().isHardcore() ? 5 : 0);

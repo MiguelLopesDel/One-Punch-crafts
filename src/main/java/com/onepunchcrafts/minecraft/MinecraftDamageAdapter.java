@@ -90,6 +90,12 @@ public final class MinecraftDamageAdapter implements DamageTarget, DamageApplier
         target.setHealth(0);
         target.die(source(context.spec()));
         if (target.isAlive()) target.setHealth(0);
+        if (context.spec().tier() == DamageTier.SERIOUS && context.spec().unstoppable()
+                && target.isAlive() && !(target instanceof Player)
+                && target instanceof TerminalEntityRemoval removal) {
+            removal.onepunchcrafts$finishRemoval();
+            if (target.isRemoved()) return result(deniedResult.healthBefore(), Method.ENTITY_REMOVAL);
+        }
         return result(deniedResult.healthBefore(), Method.DIRECT_HEALTH);
     }
 
@@ -106,6 +112,6 @@ public final class MinecraftDamageAdapter implements DamageTarget, DamageApplier
     }
 
     private ApplyResult result(double before, Method method) {
-        return new ApplyResult(before, target.getHealth(), target.isAlive(), method);
+        return new ApplyResult(before, target.getHealth(), !target.isRemoved() && target.isAlive(), method);
     }
 }

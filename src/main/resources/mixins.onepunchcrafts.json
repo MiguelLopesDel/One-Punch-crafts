@@ -5,6 +5,7 @@
   "refmap": "mixins.onepunchcrafts.refmap.json",
   "mixins": [
     "MixinBlockBehaviour",
+    "MixinTerminalEntityRemoval",
     "MixinLivingEntity",
     "MixinSaitamaExtremeMove",
     "MixinBorosFlightMove",
