@@ -44,3 +44,8 @@ __pycache__/
 /crash*.txt
 /.ai-memory.toml
 src/main/resources/assets/onepunchcrafts/garou_ascension/god_moon_panels.json
+
+# local agent instructions
+CLAUDE.md
+AGENTS.md
+/docs/
