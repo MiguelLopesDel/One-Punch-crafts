@@ -23,7 +23,7 @@ class BalanceSheetTest {
 
     @Test
     void thePublishedSheetMatchesTheCode() throws Exception {
-        String committed = Files.readString(Path.of("tools/balance-sheet/balance-sheet.json"));
+        String committed = Files.readString(Path.of("src/test/resources/balance/balance-sheet.json"));
         assertEquals(BalanceSheet.json(BalanceSheet.build(registries())), committed,
                 "the balance numbers changed: run python3 tools/balance-sheet/build.py");
     }
