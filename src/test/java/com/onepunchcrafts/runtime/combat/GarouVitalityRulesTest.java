@@ -36,7 +36,7 @@ class GarouVitalityRulesTest {
 
     @Test
     void everyStageIsTougherThanTheLastAndCosmicFarBeyond() {
-        // How Garou measures against Boros is the balance sheet's job (docs/balance), not a fixed rule here.
+        // How Garou measures against Boros is the balance sheet's job (tools/balance-sheet), not a fixed rule here.
         for (int stage = 1; stage <= 4; stage++)
             assertTrue(GarouMonsterizationRules.health(stage) > GarouMonsterizationRules.health(stage - 1), "stage " + stage);
         assertTrue(GarouMonsterizationRules.COSMIC_HEALTH >= GarouMonsterizationRules.health(4) * 5);
